@@ -1,0 +1,15 @@
+{
+  "name": "topdev-cli",
+  "version": "1.0.0",
+  "description": "CLI for searching IT jobs on TopDev.vn via its public jobs API with an HTML __NEXT_DATA__ fallback — zero runtime dependencies. Personal use only.",
+  "type": "module",
+  "main": "src/cli.ts",
+  "bin": { "topdev-search": "src/cli.ts" },
+  "scripts": {
+    "start": "bun run src/cli.ts",
+    "test": "bun test --timeout 30000",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {},
+  "devDependencies": { "typescript": "^5.4.0", "@types/bun": "latest" }
+}

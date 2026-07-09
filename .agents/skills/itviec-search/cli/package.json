@@ -1,0 +1,15 @@
+{
+  "name": "itviec-cli",
+  "version": "1.0.0",
+  "description": "CLI for searching IT jobs on ITviec.com (Vietnam) — server-rendered public pages, zero runtime dependencies. Personal use only.",
+  "type": "module",
+  "main": "src/cli.ts",
+  "bin": { "itviec-search": "src/cli.ts" },
+  "scripts": {
+    "start": "bun run src/cli.ts",
+    "test": "bun test --timeout 30000",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {},
+  "devDependencies": { "typescript": "^5.4.0", "@types/bun": "latest" }
+}
