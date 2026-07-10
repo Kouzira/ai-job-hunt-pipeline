@@ -70,6 +70,19 @@ describe("parseJobCards", () => {
   test("empty page yields no cards, not a crash", () => {
     expect(parseJobCards("<html><body>nothing here</body></html>")).toEqual([])
   })
+
+  test("a malformed %-escape in a slug anchor does not abort parsing (#5)", () => {
+    const broken = `<html><body>
+    <div class="card">
+      <h3 class="title">Broken Slug Job</h3>
+      <a href="/sign_in?job=bad-%zz-engineer-9999&amp;job_index=0">Sign in to view salary</a>
+      <span>At office</span> <span>Ho Chi Minh</span>
+    </div></body></html>`
+    expect(() => parseJobCards(broken)).not.toThrow()
+    const cards = parseJobCards(broken)
+    expect(cards.length).toBe(1)
+    expect(cards[0].id).toBe("bad-%zz-engineer-9999") // raw slug kept, not decoded
+  })
 })
 
 describe("slug helpers", () => {
