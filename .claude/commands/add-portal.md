@@ -47,7 +47,9 @@ Record everything you found - endpoints, parameters, field anchors, quirks - you
 
 ## Step 3: Scaffold the Skill
 
-**Canonical reference:** read `.agents/skills/linkedin-search/` before generating - it is the zero-dependency worked example of this exact structure. Copy its architecture, not its LinkedIn-specific parsing.
+**Canonical reference:** read `.agents/skills/linkedin-search/` before generating - it is the zero-dependency worked example of the current **adapter-on-core** structure. Copy its architecture, not its LinkedIn-specific parsing.
+
+Portal skills share a vendored library, `.agents/skills/_scraper-core/`, that owns everything universal: HTTP + retry/backoff (including retry on thrown transport errors), flag parsing, date/salary normalization, JSON-LD + `__NEXT_DATA__` extraction, the age filter, table/plain/json rendering, and the `runMain` runner. A new portal is a thin **adapter** over that core — you write only the portal-specific ~10%.
 
 Create `.agents/skills/<name>/` with:
 
@@ -60,34 +62,52 @@ Create `.agents/skills/<name>/` with:
     ├── tsconfig.json
     ├── README.md
     ├── src/
-    │   ├── cli.ts        # Arg parsing, help text, command dispatch
-    │   ├── helpers.ts    # Fetch with backoff, parsers, error writer
-    │   └── commands/
-    │       ├── search.ts
-    │       └── detail.ts
+    │   ├── cli.ts        # 3 lines: import { runMain } from core; runMain(<portal>Adapter)
+    │   ├── adapter.ts    # The portal-specific ~10%: transport (search) + mappers
+    │   │                 #   (toCard/toDetail) + columns + the PortalAdapter object
+    │   └── helpers.ts    # Barrel: export * from core + export * from ./adapter.js
     └── tests/
-        └── helpers.ts    # runCLI + parseJSON test utilities (copy from jobindex-search)
+        └── helpers.ts    # runCLI + parseJSON test utilities (copy from linkedin-search)
 ```
+
+There is **no `commands/` directory** and **no hand-rolled fetch/parseFlags/render** — those live in `_scraper-core`. Import the core from the portal with a relative path, e.g. from `src/cli.ts` or `src/adapter.ts`:
+
+```ts
+import { runMain } from "../../../_scraper-core/src/index.js"
+import { <portal>Adapter } from "./adapter.js"
+```
+
+### What the adapter provides (the ~10%)
+
+Implement a `PortalAdapter` object (see `_scraper-core/src/pipeline.ts` for the interface and `linkedin-search/cli/src/adapter.ts` for a worked example):
+
+- `id`, `help`, `aliases` (`{ q: "query", l: "city"|"location", n: "limit" }`), `requiredFlag` (`"query"` or `"location"`) + `requiredFlagMessage`, `serverSideAgeFilter` (true only if the portal filters age server-side, like LinkedIn's `f_TPR`), optional `endpointEnvVar`, and `httpConfig` (UA / Accept-Language / extra headers).
+- `search(opts, http)` — FETCH + EXTRACT: call `http.getJson`/`getText`/`postJson` and return `{ units, note? }` (raw job objects) or `{ error, code }`.
+- `toCard(unit)` — NORMALIZE one raw unit into a canonical `JobRecord` (fill unsupported fields with `null`; set `source`). Use core `normalizeDate`, `formatSalaryRange`, `safeDecodeURIComponent`, `deepScan`, etc.
+- `resolveDetailUrl(idOrUrl)` + `toDetail(html, url)` — detail fetch URL + JSON-LD/HTML parse into a `JobDetailRecord`.
+- `columns`, `plainLine`, `detailPlain` — rendering specifics.
+
+Adapter-local mapper functions (`mapItem`, `parseJobCards`, `parseJobDetail`, …) should be **exported** so the barrel re-exports them under the names tests expect.
 
 ### The portal-skill contract (every generated skill MUST honor this)
 
 These conventions are what make portal skills interchangeable for `/scrape` and for users reading any skill's docs:
 
 - **Commands:** `search` and `detail <id|url>`.
-- **Search flags:** `--query`/`-q`, `--jobage <days>` (posting age; map to the portal's parameter, note in SKILL.md if unsupported), `--page <n>` (1-indexed), `--limit <n>` (client-side cap), `--format json|table|plain` (default `json`). Add `--location`/`-l` if the portal supports location as a parameter; if it only supports location inside the keyword query, document that in SKILL.md the way `jobindex-search` does ("include the city in `--query`").
+- **Search flags:** `--query`/`-q`, `--jobage <days>` (posting age; map to the portal's parameter, note in SKILL.md if unsupported), `--page <n>` (1-indexed), `--limit <n>` (client-side cap), `--format json|table|plain` (default `json`). Add `--location`/`-l` if the portal supports location as a parameter; if it only supports location inside the keyword query, document that in SKILL.md the way `topdev-search` does (its `--city` is appended to the keyword search rather than sent as a separate filter).
 - **JSON output shape:** `{ "meta": { "count": ..., "page": ... }, "results": [...] }` where each result has at least `id`, `title`, `company`, `location`, `date`, `url` (missing values are `null`, never omitted).
-- **Errors:** written to **stderr** as `{ "error": "...", "code": "..." }`, exit code `1`. Never write errors to stdout.
-- **Fetching:** browser User-Agent, exponential backoff with jitter on 429/5xx (max ~6 retries), `""`/`null` on 404 rather than a crash.
-- **HTML parsing:** split the response into per-result chunks and parse each independently, so one malformed card cannot break the rest (see `parseJobCards` in `linkedin-search/cli/src/helpers.ts`).
-- **Dependencies:** default to **zero runtime dependencies** (plain `bun` + `fetch` + regex parsing) like `linkedin-search` - `bun install` should only pull dev types. Only add a parsing library if the portal's markup genuinely defeats chunked regex parsing, and say so in the README.
+- **Errors:** written to **stderr** as `{ "error": "...", "code": "..." }`, exit code `1`. Never write errors to stdout. The runner emits `NO_QUERY`/`NO_LOCATION`/`NO_ID`/`BAD_ARG`/`BAD_CMD`; the adapter returns portal-specific codes (`SCHEMA_MISMATCH`, `NEED_URL`, `BAD_ID`, …) from `search`/`resolveDetailUrl`.
+- **Fetching:** provided by the core `http` layer — browser User-Agent, exponential backoff with jitter on 429/5xx **and on thrown transport errors** (max ~6 retries), `""` on 404. The adapter only sets `httpConfig` (UA / Accept-Language / extra headers) and calls `http.getJson`/`getText`/`postJson`.
+- **HTML parsing:** split the response into per-result chunks and parse each independently, so one malformed card cannot break the rest (see `parseJobCards` in `linkedin-search/cli/src/adapter.ts`; use core `safeDecodeURIComponent` for scraped slugs so a bad `%`-escape can't abort the loop).
+- **Dependencies:** **zero runtime dependencies** — the core is vendored plain `.ts` in the same repo tree, so `bun` runs it directly with no build step and no `node_modules`. Keep `dependencies: {}` in `package.json`; `bun install` should only pull dev types. Only add a parsing library if the portal's markup genuinely defeats chunked regex parsing, and say so in the README.
 
 ### File specifics
 
 - **`SKILL.md` frontmatter:** `name`, `version: 1.0.0`, a `description` written for skill triggering - it must name the portal, the market, and include trigger phrases in English **and** the market's language; `context: fork`; `allowed-tools: Bash(bun run skills/<name>/cli/src/cli.ts *)`.
 - **`SKILL.md` body:** what the skill searches, the personal-use warning if Step 2 found terms restrictions, command reference with flags, 4-6 usage examples using the user's market (real cities, realistic roles), output-format table, and a Notes section recording portal quirks found in Step 2.
 - **`url-reference.md`:** the endpoints, parameters table, and response-structure notes from Step 2 - this is the file a future maintainer needs when the portal changes its markup.
-- **`package.json`:** name `<portal>-cli`, `"type": "module"`, scripts `start`, `test` (`bun test --timeout 30000`), and `typecheck` (`tsc --noEmit`); dev-only dependencies in the zero-dependency default.
-- **`tests/`:** copy `runCLI`/`parseJSON` from `jobindex-search/cli/tests/helpers.ts`, then add a small live smoke-test file: `search` with the test query returns exit code 0 and ≥1 result with non-null `id`/`title`/`url`; a bogus flag or missing required arg exits 1 with a JSON error on stderr.
+- **`package.json`:** name `<portal>-cli`, `"type": "module"`, `"dependencies": {}`, scripts `start`, `test` (`bun test --timeout 30000`), and `typecheck` (`tsc --noEmit`); dev-only `typescript` + `@types/bun`. Copy `tsconfig.json` verbatim from `linkedin-search/cli/` (it has the `moduleResolution: "bundler"` + `allowImportingTsExtensions` + `verbatimModuleSyntax` settings the core imports need).
+- **`tests/`:** copy `runCLI`/`parseJSON` from `linkedin-search/cli/tests/helpers.ts`, then add a small live smoke-test file: `search` with the test query returns exit code 0 and ≥1 result with non-null `id`/`title`/`url`; a bogus flag or missing required arg exits 1 with a JSON error on stderr. Gate live tests behind `test.skipIf(!!process.env.OFFLINE)` so `OFFLINE=1 bun test` runs only the offline suite.
 
 ---
 
@@ -103,7 +123,7 @@ Never register a portal skill that has not returned real results. Markup assumpt
    ```bash
    bun run src/cli.ts search -q "<test query>" --limit 5 --format table
    ```
-3. Verify the results are real and complete: titles and companies are populated (not empty strings or HTML fragments), URLs resolve to the portal, dates parse. If fields come back null or garbled, fix the parsers in `helpers.ts` and re-run. Iterate until clean.
+3. Verify the results are real and complete: titles and companies are populated (not empty strings or HTML fragments), URLs resolve to the portal, dates parse. If fields come back null or garbled, fix the mappers in `adapter.ts` and re-run. Iterate until clean.
 4. Take one `id` from the results and run `detail`:
    ```bash
    bun run src/cli.ts detail <id> --format plain
