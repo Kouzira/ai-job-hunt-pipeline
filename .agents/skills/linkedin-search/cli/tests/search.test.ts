@@ -1,5 +1,12 @@
+// Exercises the shared search runner in-process (with a stubbed fetch) through
+// the LinkedIn adapter. Before the _scraper-core refactor this imported a
+// portal-local `runSearch(opts)` from commands/search; that logic now lives in
+// the core runner, so the test drives `runSearch(adapter, opts, http)` — the
+// same code path the CLI uses — proving the --limit slicing still holds.
 import { afterEach, describe, expect, test } from "bun:test";
-import { runSearch } from "../src/commands/search";
+import { runSearch, makeHttp } from "../../../_scraper-core/src/index.js";
+import type { SearchOpts } from "../../../_scraper-core/src/index.js";
+import { linkedinAdapter } from "../src/adapter";
 
 const originalFetch = globalThis.fetch;
 const originalStdoutWrite = process.stdout.write;
@@ -18,9 +25,9 @@ afterEach(() => {
   process.stdout.write = originalStdoutWrite;
 });
 
-describe("runSearch", () => {
+describe("runSearch (limit slicing)", () => {
   test("--limit 0 emits zero results", async () => {
-    globalThis.fetch = (async () => new Response(searchCard("123456", "Engineer"))) as typeof fetch;
+    globalThis.fetch = (async () => new Response(searchCard("123456", "Engineer"))) as unknown as typeof fetch;
 
     let stdout = "";
     process.stdout.write = ((chunk: string | Uint8Array) => {
@@ -28,13 +35,15 @@ describe("runSearch", () => {
       return true;
     }) as typeof process.stdout.write;
 
-    const code = await runSearch({
+    const opts: SearchOpts = {
       location: "Copenhagen, Denmark",
       jobage: 9999,
       page: 1,
       limit: 0,
+      allowFallback: true,
       format: "json",
-    });
+    };
+    const code = await runSearch(linkedinAdapter, opts, makeHttp(linkedinAdapter.httpConfig));
 
     expect(code).toBe(0);
     expect(JSON.parse(stdout).results).toHaveLength(0);

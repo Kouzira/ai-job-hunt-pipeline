@@ -68,7 +68,7 @@ export function filterByAge<T extends JobRecord>(cards: T[], jobage: number, ser
   )
 }
 
-function buildSearchOpts(adapter: PortalAdapter, flags: Flags): SearchOpts | null {
+function buildSearchOpts(adapter: { endpointEnvVar?: string }, flags: Flags): SearchOpts | null {
   const str = (k: string): string | undefined => (typeof flags[k] === "string" ? (flags[k] as string) : undefined)
 
   let jobage = 9999
@@ -105,7 +105,11 @@ function buildSearchOpts(adapter: PortalAdapter, flags: Flags): SearchOpts | nul
   }
 }
 
-async function runSearch(adapter: PortalAdapter, opts: SearchOpts, http: Http): Promise<number> {
+export async function runSearch<C extends JobRecord, D extends JobDetailRecord>(
+  adapter: PortalAdapter<C, D>,
+  opts: SearchOpts,
+  http: Http,
+): Promise<number> {
   let outcome: SearchOutcome
   try {
     outcome = await adapter.search(opts, http)
@@ -118,7 +122,7 @@ async function runSearch(adapter: PortalAdapter, opts: SearchOpts, http: Http): 
     return 1
   }
 
-  let cards = outcome.units.map((u) => adapter.toCard(u)).filter((c): c is JobRecord => c !== null)
+  let cards = outcome.units.map((u) => adapter.toCard(u)).filter((c): c is C => c !== null)
   cards = filterByAge(cards, opts.jobage, adapter.serverSideAgeFilter)
   if (opts.limit !== undefined && opts.limit >= 0) cards = cards.slice(0, opts.limit)
 
@@ -133,7 +137,11 @@ async function runSearch(adapter: PortalAdapter, opts: SearchOpts, http: Http): 
   return 0
 }
 
-async function runDetail(adapter: PortalAdapter, opts: DetailOpts, http: Http): Promise<number> {
+export async function runDetail<C extends JobRecord, D extends JobDetailRecord>(
+  adapter: PortalAdapter<C, D>,
+  opts: DetailOpts,
+  http: Http,
+): Promise<number> {
   const resolved = adapter.resolveDetailUrl(opts.id)
   if ("error" in resolved) {
     writeError(resolved.error, resolved.code)
@@ -166,7 +174,7 @@ async function runDetail(adapter: PortalAdapter, opts: DetailOpts, http: Http): 
 }
 
 /** Entry point every portal `cli.ts` delegates to. Owns the process exit. */
-export function runMain(adapter: PortalAdapter): void {
+export function runMain<C extends JobRecord, D extends JobDetailRecord>(adapter: PortalAdapter<C, D>): void {
   const main = async (): Promise<number> => {
     const argv = process.argv.slice(2)
     const flags = parseFlags(argv, adapter.aliases)
