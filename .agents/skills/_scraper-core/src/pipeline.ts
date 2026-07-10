@@ -106,7 +106,13 @@ function buildSearchOpts(adapter: PortalAdapter, flags: Flags): SearchOpts | nul
 }
 
 async function runSearch(adapter: PortalAdapter, opts: SearchOpts, http: Http): Promise<number> {
-  const outcome = await adapter.search(opts, http)
+  let outcome: SearchOutcome
+  try {
+    outcome = await adapter.search(opts, http)
+  } catch (e) {
+    writeError(e instanceof Error ? e.message : String(e), "SEARCH_FAILED")
+    return 1
+  }
   if ("error" in outcome) {
     writeError(outcome.error, outcome.code)
     return 1
@@ -133,25 +139,30 @@ async function runDetail(adapter: PortalAdapter, opts: DetailOpts, http: Http): 
     writeError(resolved.error, resolved.code)
     return 1
   }
-  const html = await http.getText(resolved.url)
-  if (!html) {
-    writeError(`Job page not found: ${resolved.url}`, "NOT_FOUND")
+  try {
+    const html = await http.getText(resolved.url)
+    if (!html) {
+      writeError(`Job page not found: ${resolved.url}`, "NOT_FOUND")
+      return 1
+    }
+    const detail = adapter.toDetail(html, resolved.url)
+    if (!detail) {
+      writeError(
+        "No JSON-LD JobPosting found on the page — the markup may have changed; see url-reference.md.",
+        "SCHEMA_MISMATCH",
+      )
+      return 1
+    }
+    if (opts.format === "plain") {
+      process.stdout.write(adapter.detailPlain(detail) + "\n")
+    } else {
+      process.stdout.write(JSON.stringify(detail, null, 2) + "\n")
+    }
+    return 0
+  } catch (e) {
+    writeError(e instanceof Error ? e.message : String(e), "DETAIL_FAILED")
     return 1
   }
-  const detail = adapter.toDetail(html, resolved.url)
-  if (!detail) {
-    writeError(
-      "No JSON-LD JobPosting found on the page — the markup may have changed; see url-reference.md.",
-      "SCHEMA_MISMATCH",
-    )
-    return 1
-  }
-  if (opts.format === "plain") {
-    process.stdout.write(adapter.detailPlain(detail) + "\n")
-  } else {
-    process.stdout.write(JSON.stringify(detail, null, 2) + "\n")
-  }
-  return 0
 }
 
 /** Entry point every portal `cli.ts` delegates to. Owns the process exit. */
@@ -193,10 +204,14 @@ export function runMain(adapter: PortalAdapter): void {
     return 1
   }
 
+  // Last-resort net for an unexpected throw outside runSearch/runDetail (both of
+  // which already emit their own SEARCH_FAILED/DETAIL_FAILED). This is the M3
+  // fix: TopDev's `main().then()` had no `.catch`, so any such throw became an
+  // unhandled rejection.
   main()
     .then((code) => process.exit(code))
     .catch((e) => {
-      writeError(e instanceof Error ? e.message : String(e), "DETAIL_FAILED")
+      writeError(e instanceof Error ? e.message : String(e), "UNEXPECTED")
       process.exit(1)
     })
 }
