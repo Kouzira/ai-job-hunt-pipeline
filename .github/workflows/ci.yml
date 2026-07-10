@@ -6,10 +6,11 @@
 # exact page-count assertions run only on the upstream template repo. Compile
 # success and lint correctness are asserted everywhere.
 #
-# Deliberately NOT here: live smoke tests of the job-portal CLIs. They hit
-# real portals (network-flaky, and the linkedin-search skill is personal-use
-# only per its own ToS warning - CI-automated requests would violate that).
-# CLIs get typechecked instead; live testing stays a local, on-demand step.
+# The job-portal CLIs get typechecked and their OFFLINE unit tests run
+# (OFFLINE=1 skips the live suites). Deliberately NOT here: live smoke tests -
+# they hit real portals (network-flaky, and linkedin-search is personal-use only
+# per its own ToS warning, so CI-automated requests would violate that). Live
+# testing stays a local, on-demand step.
 #
 # Security posture: this template ships pre-approved Claude Code permissions
 # and CLI code that every fork user executes, so the security-guards job
@@ -25,7 +26,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -120,18 +121,29 @@ jobs:
           grep -q 'Output written on cover_example.pdf (1 page' cover_letters/cover_example.log \
             || { echo '::error::cover_letters/cover_example.tex no longer compiles to exactly 1 page'; exit 1; }
 
+  scraper-core:
+    name: Typecheck + test _scraper-core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - run: bun install
+        working-directory: .agents/skills/_scraper-core
+      - run: bun run typecheck
+        working-directory: .agents/skills/_scraper-core
+      - run: bun test
+        working-directory: .agents/skills/_scraper-core
+
   cli-typecheck:
-    name: Typecheck ${{ matrix.tool }}
+    name: Typecheck + offline tests ${{ matrix.tool }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         tool:
-          - freehire-search
-          - jobbank-search
-          - jobdanmark-search
-          - jobindex-search
-          - jobnet-search
+          - topdev-search
+          - vietnamworks-search
+          - itviec-search
           - linkedin-search
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -140,6 +152,10 @@ jobs:
         working-directory: .agents/skills/${{ matrix.tool }}/cli
       - run: bun run typecheck
         working-directory: .agents/skills/${{ matrix.tool }}/cli
+      - run: bun test
+        working-directory: .agents/skills/${{ matrix.tool }}/cli
+        env:
+          OFFLINE: "1"
 
   placeholder-integrity:
     name: Placeholder integrity (upstream template only)
