@@ -10,9 +10,17 @@ allowlists in this file in the same diff, so the change is explicit and
 reviewable rather than buried.
 
 Checks:
-1. .claude/settings.json — every permissions.allow entry must be in the exact
-   allowlist below. Catches permission widening (e.g. Bash(*), Bash(curl:*)),
-   which would auto-approve commands on every fork.
+1. .claude/settings.json — the whole settings surface, not just permissions:
+   - every permissions.allow entry must be in the exact allowlist below
+     (catches widening like Bash(*), Bash(curl:*) that auto-approves on forks);
+   - the code-execution-adjacent settings (hooks, env, defaultMode,
+     enableAllProjectMcpServers, permissions.additionalDirectories) must stay
+     absent/inert — any of them can run arbitrary shell or auto-approve edits;
+   - no unmodeled top-level key may appear (deny-by-surprise), so a future
+     code-exec setting cannot slip in unreviewed.
+   .claude/settings.local.json is checked for the same dangerous settings when
+   present, but NOT the allowlist — it is gitignored and personal (never ships),
+   so its allow list may legitimately hold the user's own local permissions.
 2. .gitignore — the personal-data ignore rules must all still be present.
    Catches weakening that would make future users silently commit their
    tracker, profile exports, or application archives.
@@ -21,6 +29,8 @@ Checks:
    Catches code execution smuggled into `bun install`.
 
 Stdlib only. Exit 0 on success, 1 with a failure list otherwise.
+The settings logic is factored into the pure `settings_errors()` so
+tools/test_security_guards.py can exercise it without touching the filesystem.
 """
 
 import json
@@ -57,27 +67,100 @@ REQUIRED_IGNORE_RULES = [
 
 FORBIDDEN_SCRIPTS = {"preinstall", "install", "postinstall", "prepare", "prepack"}
 
+# Settings that carry a code-execution or auto-approval surface. Each maps to a
+# predicate that must hold for the setting to be considered safe/inert; a value
+# that fails the predicate is a LOUD error. Dotted keys index nested objects
+# (e.g. permissions.defaultMode). A PR that legitimately needs one of these must
+# relax its predicate here in the same diff, so the surface is reviewed.
+SENSITIVE = {
+    "hooks": lambda v: not v,  # ANY hook runs arbitrary shell on Claude Code events
+    "env": lambda v: not v,  # injected into every Bash run
+    "enableAllProjectMcpServers": lambda v: v in (None, False),  # auto-trusts project MCP servers
+    "permissions.defaultMode": lambda v: v in (None, "default"),  # bypassPermissions/acceptEdits skip prompts
+    "permissions.additionalDirectories": lambda v: not v,  # widens the writable/readable root set
+    # permissions.deny is informational (a safety-tightening list) — not enforced.
+}
 
-def check_permissions() -> None:
-    path = ROOT / ".claude" / "settings.json"
+# Top-level settings keys the guard understands. Anything else is denied by
+# surprise: a new top-level key can introduce an unmodeled code-exec surface, so
+# it must be added here (and modeled in SENSITIVE if risky) in the same PR.
+KNOWN_TOP_LEVEL = {"permissions"} | {k.split(".")[0] for k in SENSITIVE}
+
+_MISSING = object()
+
+
+def _get_path(data: dict, dotted: str):
+    """Fetch a dotted path from a nested dict, or None if any segment is absent."""
+    cur = data
+    for part in dotted.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return None
+        cur = cur[part]
+    return cur
+
+
+def settings_errors(data: dict, *, canonical: bool, label: str) -> list[str]:
+    """Pure check of one settings object. `canonical` enables the exact
+    permissions.allow allowlist (only the shipped .claude/settings.json); local
+    override files skip it because their allow list is the user's own."""
+    errs: list[str] = []
+
+    for key, predicate in SENSITIVE.items():
+        value = _get_path(data, key)
+        if not predicate(value):
+            errs.append(
+                f"{label}: sensitive setting {key!r} = {value!r} is not permitted — it can run "
+                "arbitrary shell or auto-approve actions on every fork. If intentional, relax its "
+                "predicate in SENSITIVE in tools/security_guards.py in the same PR."
+            )
+
+    for key in data:
+        if key not in KNOWN_TOP_LEVEL:
+            errs.append(
+                f"{label}: unmodeled top-level key {key!r}. New settings can carry a code-execution "
+                "surface, so add it to KNOWN_TOP_LEVEL (and model it in SENSITIVE if risky) in "
+                "tools/security_guards.py in the same PR."
+            )
+
+    if canonical:
+        allow = data.get("permissions", {}).get("allow", [])
+        for entry in allow:
+            if entry not in ALLOWED_PERMISSIONS:
+                errs.append(
+                    f"{label}: permission not in the reviewed allowlist: {entry!r}. "
+                    "Pre-approved permissions run without prompting on every fork. If this entry is "
+                    "intentional, add it to ALLOWED_PERMISSIONS in tools/security_guards.py in the "
+                    "same PR so the widening is explicit and reviewable."
+                )
+
+    return errs
+
+
+def check_settings() -> None:
+    canonical = ROOT / ".claude" / "settings.json"
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(canonical.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         errors.append(f".claude/settings.json: unreadable or invalid JSON: {exc}")
-        return
-    allow = data.get("permissions", {}).get("allow", [])
-    for entry in allow:
-        if entry not in ALLOWED_PERMISSIONS:
-            errors.append(
-                f".claude/settings.json: permission not in the reviewed allowlist: {entry!r}. "
-                "Pre-approved permissions run without prompting on every fork. If this entry is "
-                "intentional, add it to ALLOWED_PERMISSIONS in tools/security_guards.py in the "
-                "same PR so the widening is explicit and reviewable."
-            )
-    for entry in ALLOWED_PERMISSIONS - set(allow):
-        # Not an error: settings may legitimately drop an entry. But an
-        # allowlist entry that no longer exists should be pruned.
-        print(f"note: allowlisted permission not present in settings.json: {entry!r}")
+    else:
+        errors.extend(settings_errors(data, canonical=True, label=".claude/settings.json"))
+        allow = set(data.get("permissions", {}).get("allow", []))
+        for entry in ALLOWED_PERMISSIONS - allow:
+            # Not an error: settings may legitimately drop an entry. But an
+            # allowlist entry that no longer exists should be pruned.
+            print(f"note: allowlisted permission not present in settings.json: {entry!r}")
+
+    # Local override file: gitignored and personal, so it never ships to forks.
+    # Check it for the dangerous settings when present, but not the allowlist —
+    # its allow list is the user's own local additions.
+    local = ROOT / ".claude" / "settings.local.json"
+    if local.exists():
+        try:
+            ldata = json.loads(local.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            errors.append(f".claude/settings.local.json: unreadable or invalid JSON: {exc}")
+        else:
+            errors.extend(settings_errors(ldata, canonical=False, label=".claude/settings.local.json"))
 
 
 def check_gitignore() -> None:
@@ -124,7 +207,7 @@ def check_package_manifests() -> None:
 
 
 def main() -> int:
-    check_permissions()
+    check_settings()
     check_gitignore()
     check_package_manifests()
     if errors:
@@ -132,7 +215,7 @@ def main() -> int:
         for err in errors:
             print(f"  - {err}")
         return 1
-    print("security_guards: OK (permissions allowlist, gitignore rules, package manifests)")
+    print("security_guards: OK (settings surface, gitignore rules, package manifests)")
     return 0
 
 
