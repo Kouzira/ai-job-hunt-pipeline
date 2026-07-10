@@ -1,0 +1,13 @@
+{
+  "name": "scraper-core",
+  "version": "1.0.0",
+  "description": "Shared core for the Vietnam job-portal scraper CLIs — HTTP/retry, date & salary normalization, JSON-LD + __NEXT_DATA__ extraction, flag parsing, and the portal-adapter pipeline. Zero runtime dependencies. Personal use only.",
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "test": "bun test --timeout 30000",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {},
+  "devDependencies": { "typescript": "^5.4.0", "@types/bun": "latest" }
+}
