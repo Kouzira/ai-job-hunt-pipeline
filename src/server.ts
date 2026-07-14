@@ -11,6 +11,7 @@ import {
 import { pollInbox } from './inbox';
 import { extract } from './cv';
 import { evaluate, evalKey } from './score';
+import { prefilter } from './prefilter';
 import { DEFAULT_MODEL, type Provider, type LlmConfig } from './llm';
 import type { Status } from './types';
 
@@ -107,6 +108,17 @@ const server = Bun.serve({
       if (!b.force) {
         const cached = getEvaluation(hash);
         if (cached) return json({ ...cached.result, cached: true });
+
+        // lọc offline: JD khác ngành hẳn → skip mà KHÔNG tốn LLM (force để bỏ qua)
+        const pf = prefilter(cv.text, b.jd_text);
+        if (pf.skip) {
+          return json({
+            score: 0, verdict: 'skip',
+            matched: [], gaps: [pf.reason], leverage: [], cv_fixes: [],
+            reasoning: pf.reason,
+            prefiltered: true, cached: false,
+          });
+        }
       }
 
       try {

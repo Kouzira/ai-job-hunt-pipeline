@@ -444,9 +444,7 @@ function renderScore(){
     <textarea id="s-jd" placeholder="Dán toàn bộ JD vào đây…"></textarea>
     <div id="s-out"></div></div>`;
 
-  if(evalResult) $('s-out').innerHTML=verdictHtml(evalResult);
-
-  $('s-go').onclick=async()=>{
+  async function runScore(force){
     const jd=$('s-jd').value.trim();
     if(!jd){$('s-jd').focus();return}
     if(evalBusy) return;
@@ -454,7 +452,8 @@ function renderScore(){
     const btn=$('s-go'); btn.disabled=true; btn.textContent='Đang chấm…';
     const r=await api('/api/score',{method:'POST',body:JSON.stringify({
       cv_name:$('s-cv').value, jd_text:jd,
-      ...($('s-app').value?{app_id:+$('s-app').value}:{})})});
+      ...($('s-app').value?{app_id:+$('s-app').value}:{}),
+      ...(force?{force:true}:{})})});
     evalBusy=false;
     if(r.error){btn.disabled=false;btn.textContent='Chấm điểm';say(r.error);return}
     evalResult=r;
@@ -462,7 +461,14 @@ function renderScore(){
     await load();
     $('s-jd').value=keepJd; $('s-app').value=keepApp;
     if(r.cached) say('Kết quả từ cache — CV và JD này đã chấm rồi.');
-  };
+    else if(r.prefiltered) say('Lọc offline: JD khác ngành — chưa tốn LLM. Bấm "Vẫn chấm bằng LLM" nếu muốn.');
+  }
+
+  if(evalResult){
+    $('s-out').innerHTML=verdictHtml(evalResult);
+    const fb=$('s-force'); if(fb) fb.onclick=()=>runScore(true);
+  }
+  $('s-go').onclick=()=>runScore(false);
 }
 
 function verdictHtml(r){
@@ -474,7 +480,9 @@ function verdictHtml(r){
       <div class="vscore" style="color:${c}">${r.score}</div>
       <div class="vlabel" style="background:${c}">${l}</div>
       ${r.cached?'<div class="cvlist">cache</div>':''}
+      ${r.prefiltered?'<div class="cvlist" style="color:var(--rust)">lọc offline — chưa gọi LLM</div>':''}
     </div>
+    ${r.prefiltered?'<button class="btn sm" id="s-force" style="margin-top:12px">Vẫn chấm bằng LLM →</button>':''}
     <div class="cols">
       ${ul('ok','Khớp yêu cầu',r.matched)}
       ${ul('bad','Thiếu',r.gaps)}
