@@ -6,6 +6,7 @@ import {
   getSetting, setSetting,
   setJd, getEvaluation, saveEvaluation, latestEvaluations,
   insertOutbox, listOutbox, findOpenOutboxByJdUrl, submitOutbox, discardOutbox,
+  activity,
 } from './db';
 import { pollInbox } from './inbox';
 import { extract } from './cv';
@@ -41,6 +42,7 @@ const server = Bun.serve({
         suggestions: openSuggestions(),
         unassigned: listUnassigned(),
         outbox: listOutbox(),
+        activity: activity(),
         stats: stats(),
         cvs: listCvs(),
         evaluations: latestEvaluations(),
@@ -230,8 +232,8 @@ if (process.env.GMAIL_USER && POLL_MINUTES > 0) {
   const tick = async () => {
     try {
       const r = await pollInbox();
-      if (r.suggested || r.unassigned)
-        console.log(`  mail: ${r.suggested} đề xuất, ${r.unassigned} chưa gán`);
+      if (r.suggested || r.unassigned || r.acknowledged)
+        console.log(`  mail: ${r.suggested} đề xuất, ${r.unassigned} chưa gán, ${r.acknowledged} đã nhận`);
     } catch (e) {
       console.error('  poll lỗi:', String(e));
     }

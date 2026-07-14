@@ -176,8 +176,9 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const days=d=>Math.max(0,Math.floor((Date.now()-new Date(d))/864e5));
 const decayColor=n=>n<7?'#C9CEC4':n<14?'#D6A22B':n<21?'#B0662B':'#A6413B';
 
-let S={applications:[],suggestions:[],unassigned:[],stats:{}};
+let S={applications:[],suggestions:[],unassigned:[],stats:{},activity:{}};
 let filter='all', formOpen=false;
+const act=id=>(S.activity&&S.activity[id])||{}; // cờ dẫn xuất: idle_days, stale
 
 const api=(p,o)=>fetch(p,{headers:{'content-type':'application/json'},...o}).then(r=>r.json());
 const say=m=>{$('toast').textContent=m; setTimeout(()=>$('toast').textContent='',3000)};
@@ -296,7 +297,7 @@ function renderRates(){
 
 /* ---------- danh sách ---------- */
 function renderFilters(){
-  const fu=S.applications.filter(a=>a.status==='applied'&&days(a.applied_at)>=7).length;
+  const fu=S.applications.filter(a=>act(a.id).stale).length;
   const opts=[['all','Tất cả'],['followup',`Cần follow-up${fu?' · '+fu:''}`],...FUNNEL.map(k=>[k,STATUS[k].l])];
   $('filters').innerHTML=opts.map(([k,l])=>`<button class="chip" data-f="${k}" data-on="${filter===k?1:0}">${l}</button>`).join('');
   $('filters').querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{filter=b.dataset.f;render()});
@@ -304,7 +305,7 @@ function renderFilters(){
 
 function visible(){
   let v=[...S.applications];
-  if(filter==='followup') v=v.filter(a=>a.status==='applied'&&days(a.applied_at)>=7);
+  if(filter==='followup') v=v.filter(a=>act(a.id).stale);
   else if(filter!=='all') v=v.filter(a=>a.status===filter);
   const closed=s=>CLOSED.has(s)?1:0;
   return v.sort((a,b)=>closed(a.status)-closed(b.status)||days(b.applied_at)-days(a.applied_at));
@@ -318,14 +319,17 @@ function renderList(){
     const w=closed?0:Math.min(100,d/30*100), st=STATUS[a.status];
     const ev=S.evaluations?.[a.id];
     const gaps=ev?.gaps?.length?` · thiếu: ${esc(ev.gaps.slice(0,2).join(', '))}`:'';
+    const A=act(a.id), idle=A.idle_days??d;
+    const ackBadge=a.acknowledged_at?' · <span style="color:var(--sage)">✓ đã nhận</span>':'';
+    const staleBadge=A.stale?' · <span style="color:var(--rust)">cần follow-up</span>':'';
     return `<div class="row">
       <div><div class="co">${esc(a.company)}</div><div class="ro">${esc(a.role)}</div>
-        <div class="meta">${esc(a.channel)} · CV ${esc(a.cv_version)} · ${a.applied_at}${ev?' · AI':''}${gaps}${a.notes?' · '+esc(a.notes):''}</div></div>
+        <div class="meta">${esc(a.channel)} · CV ${esc(a.cv_version)} · ${a.applied_at}${ev?' · AI':''}${gaps}${ackBadge}${staleBadge}${a.notes?' · '+esc(a.notes):''}</div></div>
       <select class="st" style="color:${st.c};border-color:${st.c}" data-id="${a.id}">
         ${ORDER.map(k=>`<option value="${k}" ${k===a.status?'selected':''}>${STATUS[k].l}</option>`).join('')}
       </select>
       <div class="ms" style="color:${a.match_score>=70?'var(--sage)':'var(--slate)'}">${a.match_score||'—'}%</div>
-      <div class="dy">${closed?'—':(d>=21?`<b>${d}</b> ngày im lặng`:`<b>${d}</b> ngày`)}</div>
+      <div class="dy">${closed?'—':(A.stale?`<b>${idle}</b> ngày im lặng`:`<b>${idle}</b> ngày`)}</div>
       <button class="del" data-del="${a.id}" title="Xoá">×</button>
       <div class="decay"><i style="width:${w}%;background:${decayColor(d)}"></i></div>
     </div>`}).join('');
@@ -486,7 +490,7 @@ $('poll').onclick=async e=>{
   e.target.disabled=true; e.target.textContent='Đang đọc…';
   const r=await api('/api/poll',{method:'POST'});
   e.target.disabled=false; e.target.textContent='Đọc mail';
-  say(r.error?r.error:`Quét ${r.scanned} mail → ${r.suggested} đề xuất, ${r.unassigned} chưa gán.`);
+  say(r.error?r.error:`Quét ${r.scanned} mail → ${r.suggested} đề xuất, ${r.unassigned} chưa gán, ${r.acknowledged} đã nhận.`);
   await load();
 };
 

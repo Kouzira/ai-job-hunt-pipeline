@@ -173,6 +173,56 @@ export const deleteApp = (id: number) =>
   db.query('DELETE FROM applications WHERE id = ?').run(id);
 
 /**
+ * Đóng dấu "đã nhận hồ sơ". KHÔNG đổi status — chỉ là nhãn tracking. Giữ mốc
+ * SỚM NHẤT (chỉ ghi khi đang null) vì mail ack đầu tiên mới là mốc có nghĩa.
+ * Trả true nếu vừa đóng dấu (để đếm), false nếu đã có dấu từ trước.
+ */
+export function markAcknowledged(appId: number, at: string): boolean {
+  const r = db
+    .query('UPDATE applications SET acknowledged_at = ? WHERE id = ? AND acknowledged_at IS NULL')
+    .run(at, appId);
+  return r.changes > 0;
+}
+
+// hồ sơ im ắng quá ngần này ngày (kể từ hoạt động gần nhất) → gợi ý follow-up
+const STALE_DAYS = Number(process.env.STALE_DAYS ?? 10);
+const ACTIVE_STATUS: Status[] = ['applied', 'screening', 'interview', 'final', 'offer'];
+
+/**
+ * Cờ DẪN XUẤT theo thời gian, không lưu trong DB, không đổi status. Với mỗi hồ
+ * sơ: hoạt động gần nhất (event mới nhất, hoặc lúc nộp nếu chưa có event) và số
+ * ngày im ắng. `stale` = còn trong funnel active NHƯNG đã im quá STALE_DAYS —
+ * để người dùng tự quyết: follow-up hay đánh dấu ghosted. Đây là cách tracker
+ * xử lý đơn "nộp xong không ai email lại" mà KHÔNG bịa ra status.
+ */
+export function activity(): Record<
+  number,
+  { last_activity: string; idle_days: number; stale: boolean }
+> {
+  const rows = db
+    .query(
+      `SELECT a.id, a.status,
+              COALESCE(MAX(e.occurred_at), a.applied_at) AS last_activity
+       FROM applications a
+       LEFT JOIN events e ON e.app_id = a.id
+       GROUP BY a.id`,
+    )
+    .all() as { id: number; status: Status; last_activity: string }[];
+
+  const now = Date.now();
+  const out: Record<number, { last_activity: string; idle_days: number; stale: boolean }> = {};
+  for (const r of rows) {
+    const idle = Math.max(0, Math.floor((now - Date.parse(r.last_activity)) / 86_400_000));
+    out[r.id] = {
+      last_activity: r.last_activity,
+      idle_days: idle,
+      stale: ACTIVE_STATUS.includes(r.status) && idle >= STALE_DAYS,
+    };
+  }
+  return out;
+}
+
+/**
  * Đổi status + ghi event. Đường DUY NHẤT được phép đổi status, và nó tự chặn
  * lùi — bất biến "chỉ tiến" enforce ở ĐÂY, không phải chỉ lúc tạo suggestion.
  *

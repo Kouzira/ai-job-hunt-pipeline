@@ -1,5 +1,5 @@
 import { ImapFlow } from 'imapflow';
-import { classify } from './classify';
+import { classify, isAcknowledgement } from './classify';
 import { matchApplication } from './match';
 import { detectRecruiting } from './detect';
 import {
@@ -9,6 +9,7 @@ import {
   addUnassigned,
   seenMessage,
   getApp,
+  markAcknowledged,
 } from './db';
 import { isValidTransition, type InboxEvent } from './types';
 
@@ -32,6 +33,7 @@ export async function pollInbox(): Promise<{
   scanned: number;
   suggested: number;
   unassigned: number;
+  acknowledged: number;
 }> {
   const user = process.env.GMAIL_USER;
   const pass = process.env.GMAIL_APP_PASSWORD;
@@ -52,6 +54,7 @@ export async function pollInbox(): Promise<{
   let scanned = 0;
   let suggested = 0;
   let unassigned = 0;
+  let acknowledged = 0;
 
   try {
     // readOnly: không đánh dấu \Seen, không đụng gì vào inbox thật
@@ -103,7 +106,13 @@ export async function pollInbox(): Promise<{
         // 4) đoán status. Không rõ status → là mail của hồ sơ này nhưng chưa có
         //    gì để đề xuất; KHÔNG còn bị nuốt mất vô hình như trước.
         const signal = classify(email);
-        if (!signal) continue;
+        if (!signal) {
+          // Mail "cảm ơn đã ứng tuyển / đã nhận hồ sơ": không phải bước funnel,
+          // nhưng là bằng chứng đơn đã tới nơi → đóng dấu để tách khỏi ghosted.
+          if (isAcknowledgement(email) && markAcknowledged(match.app.id, receivedAt))
+            acknowledged++;
+          continue;
+        }
 
         // chặn suggestion vô nghĩa: lùi status, hoặc hồ sơ đã đóng
         const current = getApp(match.app.id)?.status;
@@ -130,13 +139,13 @@ export async function pollInbox(): Promise<{
     await client.logout();
   }
 
-  return { scanned, suggested, unassigned };
+  return { scanned, suggested, unassigned, acknowledged };
 }
 
 // Chạy trực tiếp: bun run src/inbox.ts
 if (import.meta.main) {
   const r = await pollInbox();
   console.log(
-    `quét ${r.scanned} mail → ${r.suggested} đề xuất, ${r.unassigned} chưa gán`,
+    `quét ${r.scanned} mail → ${r.suggested} đề xuất, ${r.unassigned} chưa gán, ${r.acknowledged} đã nhận`,
   );
 }

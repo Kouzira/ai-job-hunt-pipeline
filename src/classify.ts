@@ -11,6 +11,18 @@ import type { InboxEvent, Signal, Status } from './types';
  *    "cảm ơn đã ứng tuyển… mời bạn phỏng vấn" thì interview (8) phải thắng,
  *    nếu ack cao hơn sẽ nuốt mất một thư mời phỏng vấn thật.
  */
+/**
+ * Mail xác nhận "đã nhận hồ sơ". KHÔNG phải một status (không đẩy funnel) nhưng
+ * LÀ một tín hiệu tracking thật: chứng minh đơn đã tới nơi → phân biệt với đơn
+ * bị ghosted hoàn toàn. Tầng inbox dùng để đóng dấu `acknowledged_at`.
+ */
+export const ACK_RE =
+  /(cảm ơn|thank you for).{0,40}(ứng tuyển|applying|your application|your interest)|đã nhận được (hồ sơ|cv)|we (have )?received your application|application received/i;
+
+export function isAcknowledgement(email: InboxEvent): boolean {
+  return ACK_RE.test(`${email.subject}\n${email.snippet}`);
+}
+
 const RULES: Array<[RegExp, Status, number]> = [
   [
     /rất tiếc|đáng tiếc|chưa phù hợp|không phù hợp|chưa có duyên|regret to inform|unfortunately|not (be )?moving forward|other candidates|decided not to proceed/i,
@@ -23,11 +35,7 @@ const RULES: Array<[RegExp, Status, number]> = [
     10,
   ],
   // ack tự động — chỉ để chặn screening giả, KHÔNG được đè interview/final/offer
-  [
-    /(cảm ơn|thank you for).{0,40}(ứng tuyển|applying|your application|your interest)|đã nhận được (hồ sơ|cv)|we (have )?received your application|application received/i,
-    'applied',
-    7,
-  ],
+  [ACK_RE, 'applied', 7],
   [
     /vòng cuối|vòng chung kết|final round|final interview|gặp (giám đốc|ban giám đốc|ban lãnh đạo)|meet (the )?(ceo|director)/i,
     'final',
