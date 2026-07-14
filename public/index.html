@@ -147,6 +147,7 @@ body{background:var(--paper);color:var(--ink);font-family:'Space Grotesk',system
 
 <div id="cfgpanel" style="display:none"></div>
 <div id="scorepanel"></div>
+<div id="outbox"></div>
 <div id="sugg"></div>
 <div id="unas"></div>
 
@@ -164,8 +165,12 @@ const STATUS={
   applied:{l:'Đã nộp',c:'#5C6B7A'}, screening:{l:'Sàng lọc',c:'#D6A22B'},
   interview:{l:'Phỏng vấn',c:'#B07A1E'}, final:{l:'Vòng cuối',c:'#4E6E8E'},
   offer:{l:'Offer',c:'#6B8A72'}, rejected:{l:'Từ chối',c:'#A6413B'},
+  ghosted:{l:'Im lặng',c:'#8A8F84'}, withdrawn:{l:'Đã rút',c:'#5C6B7A'},
+  accepted:{l:'Nhận việc',c:'#3E7A4E'}, declined:{l:'Từ chối offer',c:'#A6413B'},
 };
-const ORDER=Object.keys(STATUS);
+const ORDER=Object.keys(STATUS);              // đủ 10 — cho dropdown đổi status tay
+const FUNNEL=['applied','screening','interview','final','offer','rejected']; // chỉ pipeline cho funnel/filter
+const CLOSED=new Set(['rejected','ghosted','withdrawn','accepted','declined','offer']); // đã ngã ngũ → không tính "ngày im lặng"
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const days=d=>Math.max(0,Math.floor((Date.now()-new Date(d))/864e5));
@@ -178,6 +183,42 @@ const api=(p,o)=>fetch(p,{headers:{'content-type':'application/json'},...o}).the
 const say=m=>{$('toast').textContent=m; setTimeout(()=>$('toast').textContent='',3000)};
 
 async function load(){ S=await api('/api/state'); render(); }
+
+/* ---------- outbox: sẵn sàng gửi (draft-world chảy sang) ---------- */
+function renderOutbox(){
+  const ob=S.outbox||[];
+  if(!ob.length){$('outbox').innerHTML='';return}
+  $('outbox').innerHTML=`<div class="sugg" style="border-color:var(--sage);background:#E9F0EA">
+    <div class="sugg-h" style="color:#3E6B4A">${ob.length} đơn sẵn sàng gửi — kiểm tra rồi bấm "Đã nộp" sau khi bạn thực sự nộp</div>
+    ${ob.map(o=>`<div class="sugg-row" style="border-color:#CFE0D2">
+      <div class="sugg-main">
+        <div class="sugg-move">${esc(o.company)}
+          <span style="color:var(--slate);font-weight:400">${esc(o.role)}</span>
+          <span style="font-family:'IBM Plex Mono';font-size:10px;text-transform:uppercase;letter-spacing:.07em;padding:2px 6px;border:1px solid ${o.channel==='email'?'var(--sage)':'var(--slate)'};color:${o.channel==='email'?'var(--sage)':'var(--slate)'};margin-left:6px">${o.channel}</span>
+          ${o.match_score?` <span style="font-family:'IBM Plex Mono';font-size:11px;color:${o.match_score>=70?'var(--sage)':'var(--slate)'}">${o.match_score}%</span>`:''}
+        </div>
+        <div class="sugg-why">${o.channel==='email'
+          ? `→ ${esc(o.recruiter||'?')} · "${esc(o.subject||'')}"`
+          : `nộp qua portal${o.jd_url?` — <a href="${esc(o.jd_url)}" target="_blank" rel="noreferrer">mở trang nộp ↗</a>`:''}`}
+          · CV: ${esc(o.cv_file)}</div>
+      </div>
+      <div style="display:flex;gap:6px">
+        ${o.jd_url&&o.channel==='email'?`<a class="btn sm ghost" style="text-decoration:none;display:inline-block" href="${esc(o.jd_url)}" target="_blank" rel="noreferrer">JD ↗</a>`:''}
+        <button class="btn sm" data-submit="${o.id}">Đã nộp</button>
+        <button class="btn sm ghost" data-discard="${o.id}">Bỏ</button>
+      </div></div>`).join('')}</div>`;
+
+  $('outbox').querySelectorAll('[data-submit]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('Xác nhận bạn ĐÃ nộp đơn này? Nó sẽ chuyển sang danh sách theo dõi.')) return;
+    const r=await api(`/api/outbox/${b.dataset.submit}/submit`,{method:'POST'});
+    if(r.error){say(r.error);return}
+    await load(); say('Đã chuyển sang theo dõi.');
+  });
+  $('outbox').querySelectorAll('[data-discard]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('Bỏ draft này khỏi hàng chờ?')) return;
+    await api(`/api/outbox/${b.dataset.discard}/discard`,{method:'POST'}); await load();
+  });
+}
 
 /* ---------- đề xuất ---------- */
 function renderSugg(){
@@ -229,7 +270,7 @@ function renderUnas(){
 
 /* ---------- funnel + rates ---------- */
 function renderFunnel(){
-  const counts=ORDER.map(k=>({k,n:S.applications.filter(a=>a.status===k).length}));
+  const counts=FUNNEL.map(k=>({k,n:S.applications.filter(a=>a.status===k).length}));
   $('fbar').innerHTML=counts.filter(c=>c.n).map(c=>
     `<div class="seg" style="flex-grow:${c.n};background:${STATUS[c.k].c}">${c.n}</div>`).join('')
     ||`<div class="seg" style="flex-grow:1;background:var(--line);color:var(--slate)">chưa có dữ liệu</div>`;
@@ -256,7 +297,7 @@ function renderRates(){
 /* ---------- danh sách ---------- */
 function renderFilters(){
   const fu=S.applications.filter(a=>a.status==='applied'&&days(a.applied_at)>=7).length;
-  const opts=[['all','Tất cả'],['followup',`Cần follow-up${fu?' · '+fu:''}`],...ORDER.map(k=>[k,STATUS[k].l])];
+  const opts=[['all','Tất cả'],['followup',`Cần follow-up${fu?' · '+fu:''}`],...FUNNEL.map(k=>[k,STATUS[k].l])];
   $('filters').innerHTML=opts.map(([k,l])=>`<button class="chip" data-f="${k}" data-on="${filter===k?1:0}">${l}</button>`).join('');
   $('filters').querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{filter=b.dataset.f;render()});
 }
@@ -265,7 +306,7 @@ function visible(){
   let v=[...S.applications];
   if(filter==='followup') v=v.filter(a=>a.status==='applied'&&days(a.applied_at)>=7);
   else if(filter!=='all') v=v.filter(a=>a.status===filter);
-  const closed=s=>s==='rejected'||s==='offer'?1:0;
+  const closed=s=>CLOSED.has(s)?1:0;
   return v.sort((a,b)=>closed(a.status)-closed(b.status)||days(b.applied_at)-days(a.applied_at));
 }
 
@@ -273,7 +314,7 @@ function renderList(){
   const v=visible();
   if(!v.length){$('list').innerHTML='<div class="empty">Chưa có hồ sơ nào ở mục này.</div>';return}
   $('list').innerHTML=v.map(a=>{
-    const d=days(a.applied_at), closed=a.status==='rejected'||a.status==='offer';
+    const d=days(a.applied_at), closed=CLOSED.has(a.status);
     const w=closed?0:Math.min(100,d/30*100), st=STATUS[a.status];
     const ev=S.evaluations?.[a.id];
     const gaps=ev?.gaps?.length?` · thiếu: ${esc(ev.gaps.slice(0,2).join(', '))}`:'';
@@ -450,7 +491,7 @@ $('poll').onclick=async e=>{
 };
 
 function render(){
-  renderCfg();renderScore();renderSugg();renderUnas();
+  renderCfg();renderScore();renderOutbox();renderSugg();renderUnas();
   renderFunnel();renderRates();renderFilters();renderForm();renderList();
 }
 load();

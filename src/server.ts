@@ -5,6 +5,7 @@ import {
   listCvs, getCv, upsertCv, deleteCv,
   getSetting, setSetting,
   setJd, getEvaluation, saveEvaluation, latestEvaluations,
+  insertOutbox, listOutbox, findOpenOutboxByJdUrl, submitOutbox, discardOutbox,
 } from './db';
 import { pollInbox } from './inbox';
 import { extract } from './cv';
@@ -39,6 +40,7 @@ const server = Bun.serve({
         applications: listApps(),
         suggestions: openSuggestions(),
         unassigned: listUnassigned(),
+        outbox: listOutbox(),
         stats: stats(),
         cvs: listCvs(),
         evaluations: latestEvaluations(),
@@ -166,6 +168,51 @@ const server = Bun.serve({
       learnDomain(b.app_id, row.from_addr.split('@')[1]?.toLowerCase() ?? '');
       db.query('UPDATE unassigned SET dismissed = 1 WHERE message_id = ?').run(b.message_id);
       return json({ ok: true });
+    }
+
+    // ---- outbox: hàng chờ "Sẵn sàng gửi" ----
+    // Đây là bề mặt DUY NHẤT mà draft-world (ai-job-search-vn) chảy vào.
+    if (p === '/api/outbox' && req.method === 'POST') {
+      const b = (await req.json()) as any;
+      if (!b.company?.trim()) return json({ error: 'Thiếu company' }, 400);
+      if (!b.cv_file?.trim()) return json({ error: 'Thiếu cv_file (đường dẫn PDF tailor)' }, 400);
+      const channel = b.channel === 'portal' ? 'portal' : b.channel === 'email' ? 'email' : null;
+      if (!channel) return json({ error: "channel phải là 'email' hoặc 'portal'" }, 400);
+      if (channel === 'email' && (!b.recruiter?.trim() || !b.subject?.trim() || !b.body?.trim()))
+        return json({ error: 'channel=email cần recruiter + subject + body' }, 400);
+
+      // idempotency: /apply chạy lại cùng JD → không tạo draft đôi
+      if (b.jd_url) {
+        const dup = findOpenOutboxByJdUrl(b.jd_url);
+        if (dup) return json({ id: dup, deduped: true });
+      }
+
+      const id = insertOutbox({
+        company: b.company.trim(),
+        role: b.role ?? '',
+        channel,
+        recruiter: b.recruiter ?? null,
+        cv_file: b.cv_file,
+        cv_version: b.cv_version ?? '',
+        match_score: Number(b.match_score) || 0,
+        jd_url: b.jd_url ?? null,
+        jd_text: b.jd_text ?? null,
+        subject: b.subject ?? '',
+        body: b.body ?? '',
+        salary: b.salary ?? null,
+        source: b.source ?? null,
+        notes: b.notes ?? null,
+      });
+      return json({ id }, 201);
+    }
+
+    const obMatch = p.match(/^\/api\/outbox\/(\d+)\/(submit|discard)$/);
+    if (obMatch && req.method === 'POST') {
+      const id = Number(obMatch[1]);
+      if (obMatch[2] === 'discard') { discardOutbox(id); return json({ ok: true }); }
+      const appId = submitOutbox(id);
+      if (appId === null) return json({ error: 'Draft không tồn tại hoặc đã nộp' }, 400);
+      return json({ ok: true, appId });
     }
 
     if (p === '/api/poll' && req.method === 'POST') {
