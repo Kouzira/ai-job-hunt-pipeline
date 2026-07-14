@@ -16,6 +16,7 @@ Follow these steps **in order**.
 - A focus area (e.g. `/rank data science`) → rank only jobs whose title or stored fit-notes match the focus
 - `--all` → re-rank every job that has not been applied to, including previously ranked ones (useful after the profile changes)
 - `--top <N>` → shortlist size (default 5)
+- `--max <N>` → max candidates scored this run (default 40; cost guard, see Step 1.5)
 
 ---
 
@@ -25,7 +26,8 @@ Follow these steps **in order**.
 2. Read `job_search_tracker.csv`. Build the exclusion set: any company+role already in the tracker is out of scope regardless of flags - it has been applied to or consciously tracked.
 3. Select candidates: entries with status `new` (or all non-applied entries with `--all`), minus the exclusion set, filtered by the focus area if one was given.
 4. If no candidates remain, say so ("Nothing new to rank - run /scrape to find fresh postings") and stop.
-5. Read the scoring framework and profile **once**:
+5. **Cap the batch (cost guard).** Each candidate costs one WebFetch + LLM scoring; an unbounded batch can burn a lot on a big scrape. Score at most **40 candidates per run** (override with `--max <N>`). If more remain after filtering, keep the 40 most recent (by scrape date) and tell the user the rest are deferred — they can narrow with a focus area (`/rank <area>`) or re-run to continue. Never silently score hundreds.
+6. Read the scoring framework and profile **once**:
    - `.claude/skills/job-application-assistant/04-job-evaluation.md`
    - `.claude/skills/job-application-assistant/01-candidate-profile.md`
 

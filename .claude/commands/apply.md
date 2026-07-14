@@ -48,6 +48,7 @@ Parse the JSON response: `{ score, verdict (apply|borderline|skip), matched[], g
 - Keep `score`, `verdict`, `matched`, and `gaps` for the fit presentation below.
 - **Carry `leverage[]` and `cv_fixes[]` into Step 2** — `leverage` is the tracker's list of the strongest CV↔JD hooks to lead with in the cover letter / application email; `cv_fixes` are targeted CV edits to apply while drafting.
 - If the response is an `{ error }` (e.g. "Chưa nhập API key" or the CV isn't imported), tell the user the one-line reason and fall back to 1b.
+- If the response has `"prefiltered": true` (score 0, verdict skip), the tracker's **offline pre-filter** judged the JD a different field from the CV and skipped the LLM to save cost — the `reasoning` explains why. Present it as a skip. If the user believes the filter is wrong, re-POST the exact same body with `"force": true` added to bypass the pre-filter (and cache) and get a real LLM score.
 
 ### 1b. Framework self-evaluation (fallback only — tracker down or errored)
 
