@@ -59,7 +59,12 @@ export async function evaluate(
 ): Promise<Evaluation> {
   const user = `<job_description>\n${jdText.trim()}\n</job_description>\n\n<cv>\n${cvText.trim()}\n</cv>\n\nChấm điểm CV này cho vị trí trên.`;
 
-  const r = await complete<Evaluation>(cfg, SYSTEM, user);
+  // Neo mốc thời gian: model có knowledge cutoff cũ sẽ tưởng mốc năm mới (vd 2026)
+  // là "tương lai/bịa" và trừ điểm oan. Nói rõ hôm nay để nó tính kinh nghiệm đúng.
+  const today = new Date().toISOString().slice(0, 10);
+  const system = `${SYSTEM}\n\nBối cảnh thời gian: HÔM NAY là ${today}. Mọi mốc thời gian trong CV ≤ hôm nay là kinh nghiệm ĐÃ hoặc ĐANG diễn ra — tuyệt đối KHÔNG coi là tương lai, không nghi ngờ CV bịa chỉ vì năm trông mới. Chỉ mốc > hôm nay mới là tương lai.`;
+
+  const r = await complete<Evaluation>(cfg, system, user);
 
   // đừng tin model tuyệt đối — kẹp lại cho an toàn
   r.score = Math.max(0, Math.min(100, Math.round(Number(r.score) || 0)));
