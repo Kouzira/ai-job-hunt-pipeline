@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
-import { isValidTransition, type Application, type Status } from './types';
+import { isValidTransition, type Application, type OutboxDraft, type Status } from './types';
 
 // SQLite chỉ tạo file, không tạo thư mục cha. data/ nằm trong .gitignore nên
 // lần chạy đầu (hoặc sau khi clone) chưa tồn tại — tự tạo để không crash.
@@ -67,6 +67,30 @@ CREATE TABLE IF NOT EXISTS unassigned (
   dismissed   INTEGER NOT NULL DEFAULT 0
 );
 
+-- hàng chờ "Sẵn sàng gửi": CV + email ứng tuyển đã soạn nhưng CHƯA gửi.
+-- Bảng RIÊNG, không phải applications — draft chưa gửi không được tính vào
+-- funnel analytics. Chỉ khi bấm Gửi mới sinh một applications row.
+CREATE TABLE IF NOT EXISTS outbox (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  company     TEXT NOT NULL,
+  role        TEXT NOT NULL DEFAULT '',
+  channel     TEXT NOT NULL DEFAULT 'email',  -- 'email' gửi được | 'portal' nộp tay
+  recruiter   TEXT,                            -- email NTD để gửi tới (bắt buộc nếu channel=email)
+  cv_file     TEXT NOT NULL DEFAULT '',        -- ĐƯỜNG DẪN PDF tailor để đính khi gửi
+  cv_version  TEXT NOT NULL DEFAULT '',        -- tên bản CV nền đã dùng để chấm (provenance)
+  match_score INTEGER NOT NULL DEFAULT 0,
+  jd_url      TEXT,
+  jd_text     TEXT,
+  subject     TEXT NOT NULL DEFAULT '',        -- tiêu đề email ứng tuyển
+  body        TEXT NOT NULL DEFAULT '',        -- nội dung email ứng tuyển
+  salary      TEXT,
+  source      TEXT,                            -- job board gốc: 'itviec' | 'vietnamworks' | ...
+  notes       TEXT,
+  created_at  TEXT NOT NULL,
+  discarded   INTEGER NOT NULL DEFAULT 0,      -- pre-state 'discarded'
+  sent_at     TEXT                             -- NULL = còn trong hàng chờ
+);
+
 CREATE TABLE IF NOT EXISTS cv_versions (
   name       TEXT PRIMARY KEY,   -- 'AI', 'BSA', 'BI', 'DS', 'CV'
   filename   TEXT NOT NULL,
@@ -92,12 +116,31 @@ CREATE TABLE IF NOT EXISTS evaluations (
 CREATE INDEX IF NOT EXISTS idx_events_app ON events(app_id);
 CREATE INDEX IF NOT EXISTS idx_sugg_open  ON suggestions(resolved_at);
 CREATE INDEX IF NOT EXISTS idx_eval_app   ON evaluations(app_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_open ON outbox(sent_at);
 `);
 
 // cột thêm sau — SQLite không có ADD COLUMN IF NOT EXISTS
 const cols = db.query('PRAGMA table_info(applications)').all() as { name: string }[];
 if (!cols.some((c) => c.name === 'jd_text')) {
   db.exec('ALTER TABLE applications ADD COLUMN jd_text TEXT');
+}
+if (!cols.some((c) => c.name === 'cv_file')) {
+  db.exec('ALTER TABLE applications ADD COLUMN cv_file TEXT'); // PDF tailor đã nộp
+}
+if (!cols.some((c) => c.name === 'acknowledged_at')) {
+  db.exec('ALTER TABLE applications ADD COLUMN acknowledged_at TEXT'); // nhãn "đã nhận hồ sơ"
+}
+
+// outbox thêm cột sau khi bảng đã tồn tại ở máy dev (tính năng chưa từng ghi dữ liệu thật)
+const obCols = db.query('PRAGMA table_info(outbox)').all() as { name: string }[];
+if (!obCols.some((c) => c.name === 'cv_file')) {
+  db.exec("ALTER TABLE outbox ADD COLUMN cv_file TEXT NOT NULL DEFAULT ''");
+}
+if (!obCols.some((c) => c.name === 'source')) {
+  db.exec('ALTER TABLE outbox ADD COLUMN source TEXT');
+}
+if (!obCols.some((c) => c.name === 'discarded')) {
+  db.exec('ALTER TABLE outbox ADD COLUMN discarded INTEGER NOT NULL DEFAULT 0');
 }
 
 // ---------- applications ----------
@@ -108,16 +151,18 @@ export const listApps = () =>
 export const getApp = (id: number) =>
   db.query('SELECT * FROM applications WHERE id = ?').get(id) as Application | null;
 
-export function insertApp(a: Omit<Application, 'id'>): number {
+export function insertApp(
+  a: Omit<Application, 'id' | 'cv_file' | 'acknowledged_at'> & { cv_file?: string | null },
+): number {
   const r = db
     .query(
       `INSERT INTO applications
-       (company, role, channel, cv_version, match_score, applied_at, status, salary, recruiter, jd_url, notes)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+       (company, role, channel, cv_version, match_score, applied_at, status, salary, recruiter, jd_url, notes, cv_file)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
     )
     .get(
       a.company, a.role, a.channel, a.cv_version, a.match_score,
-      a.applied_at, a.status, a.salary, a.recruiter, a.jd_url, a.notes,
+      a.applied_at, a.status, a.salary, a.recruiter, a.jd_url, a.notes, a.cv_file ?? null,
     ) as { id: number };
 
   recordEvent(r.id, null, a.status, 'manual');
@@ -396,3 +441,73 @@ export const latestEvaluations = () => {
     rows.map((r) => [r.app_id, { cv: r.cv_name, ...JSON.parse(r.result) }]),
   );
 };
+
+// ---------- outbox (hàng chờ "Sẵn sàng gửi") ----------
+
+type OutboxInput = Omit<OutboxDraft, 'id' | 'created_at' | 'discarded' | 'sent_at'>;
+
+export function insertOutbox(d: OutboxInput): number {
+  const r = db
+    .query(
+      `INSERT INTO outbox
+       (company, role, channel, recruiter, cv_file, cv_version, match_score,
+        jd_url, jd_text, subject, body, salary, source, notes, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+    )
+    .get(
+      d.company, d.role, d.channel, d.recruiter, d.cv_file, d.cv_version, d.match_score,
+      d.jd_url, d.jd_text, d.subject, d.body, d.salary, d.source, d.notes,
+      new Date().toISOString(),
+    ) as { id: number };
+  return r.id;
+}
+
+/** Idempotency: cùng jd_url mà còn trong hàng chờ (chưa gửi, chưa bỏ) → trả id cũ. */
+export const findOpenOutboxByJdUrl = (jdUrl: string): number | null => {
+  const r = db
+    .query('SELECT id FROM outbox WHERE jd_url = ? AND sent_at IS NULL AND discarded = 0')
+    .get(jdUrl) as { id: number } | null;
+  return r?.id ?? null;
+};
+
+export const listOutbox = () =>
+  db
+    .query('SELECT * FROM outbox WHERE sent_at IS NULL AND discarded = 0 ORDER BY created_at DESC')
+    .all() as OutboxDraft[];
+
+export const getOutbox = (id: number) =>
+  db.query('SELECT * FROM outbox WHERE id = ?').get(id) as OutboxDraft | null;
+
+export const discardOutbox = (id: number) =>
+  db.query('UPDATE outbox SET discarded = 1 WHERE id = ?').run(id);
+
+/**
+ * Promote: draft đã nộp → sinh một Application (status 'applied'). Đây là chỗ
+ * DUY NHẤT draft-world chảy sang tracking-world. Học luôn domain NTD để mail
+ * phản hồi sau này tự match. Trả appId, hoặc null nếu draft không tồn tại/đã gửi.
+ */
+export function submitOutbox(id: number): number | null {
+  const d = getOutbox(id);
+  if (!d || d.sent_at) return null;
+
+  return db.transaction(() => {
+    const appId = insertApp({
+      company: d.company,
+      role: d.role,
+      channel: d.channel,
+      cv_version: d.cv_version,
+      match_score: d.match_score,
+      applied_at: new Date().toISOString().slice(0, 10),
+      status: 'applied',
+      salary: d.salary,
+      recruiter: d.recruiter,
+      jd_url: d.jd_url,
+      notes: d.notes,
+      cv_file: d.cv_file,
+    });
+    if (d.jd_text) setJd(appId, d.jd_text);
+    if (d.recruiter) learnDomain(appId, d.recruiter.split('@')[1]?.toLowerCase() ?? '');
+    db.query('UPDATE outbox SET sent_at = ? WHERE id = ?').run(new Date().toISOString(), id);
+    return appId;
+  })();
+}
