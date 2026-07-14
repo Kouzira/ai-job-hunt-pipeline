@@ -1,11 +1,15 @@
-# /outcome - Record the Result of an Application
+# /outcome - Archive an Application for Calibration
 
-You are recording what happened to a job application: progress updates (interview invitations, stages completed, offers) and final resolutions (hired, rejected, no response). The data lands in two places the framework already reads but nothing systematically writes:
+**Live application status is owned by the job-tracker app, not by this command.** The tracker (`http://127.0.0.1:4321`) is the single source of truth for where an application stands in the funnel (applied → screening → interview → … → offer / rejected), fed by the outbox "Đã nộp" flow and Gmail auto-updates. Do **not** use `/outcome` to log day-to-day status changes — update those in the tracker.
 
-- `job_search_tracker.csv` - the status column that `/scrape` and `/rank` use for dedup and exclusion
-- `documents/applications/<company>_<role>/` - the per-application archive (posting, submitted drafts, `outcome.md`) that `/setup` Path A mines to calibrate `04-job-evaluation.md` and surface STAR candidates
+What `/outcome` still owns is what the tracker does **not** capture: the **per-application archive and the calibration feed for `/setup`**. It records:
 
-`/outcome` writes the data; `/setup` interprets it. This command never edits the evaluation framework or profile files itself.
+- `documents/applications/<company>_<role>/` - the per-application archive (posting, submitted drafts, `outcome.md` with interview stages reached and feedback) that `/setup` Path A mines to calibrate `04-job-evaluation.md` and surface STAR candidates. **This is the reason to run this command.**
+- `job_search_tracker.csv` - the **pre-submit worklist**. Its `status` column is only a coarse open/closed marker so `/scrape` and `/rank` stop re-surfacing a job you have already dealt with. It is a dedup/exclusion list, **not** a live status mirror of the tracker.
+
+`/outcome` writes the archive; `/setup` interprets it. This command never edits the evaluation framework or profile files itself.
+
+Run it when there is something worth archiving for calibration: an interview happened (capture the feedback), or the application reached a final result (hired / rejected / no response / etc.).
 
 Follow these steps **in order**.
 
@@ -27,7 +31,7 @@ Follow these steps **in order**.
    date,company,sector,role,role_type,channel,status,contact_person,fit_rating,notes,cv_file,cover_letter_file,source
    ```
 2. **With an argument:** match rows case-insensitively on company (and role, if given). One match → proceed. Several → list them and ask. None → the application was made outside the workflow; collect company, role, date applied, channel, and posting URL from the user and add a tracker row.
-3. **Without an argument:** list all rows whose status is not final (not hired / rejected / no response / withdrawn / offer declined) as a numbered table (company, role, date applied, current status) and ask which to update. If every row is resolved, say so and stop.
+3. **Without an argument:** list all rows still open (CSV `status` not `closed`) as a numbered table (company, role, date applied) and ask which to archive. If every row is `closed`, say so and stop. (For live funnel status, point the user to the tracker app — the CSV intentionally does not carry it.)
 4. Derive the archive folder name: `documents/applications/<company>_<role>/` - lowercase, underscores for spaces (the convention documented in `documents/README.md`). Check whether the folder and an `outcome.md` already exist - if so, you are updating, not creating.
 
 ---
@@ -85,9 +89,16 @@ Update rules: tick stage checkboxes as they are reached (add the date in parenth
 
 ---
 
-## Step 4: Update the Tracker
+## Step 4: Update the CSV Worklist (coarse dedup marker only)
 
-Update the matched row's `status` column (e.g. `applied` → `interview` → `offer` → `hired` / `rejected` / `no response` / `offer declined` / `withdrawn`) and append a short dated note to the `notes` column. Never restructure the CSV, reorder rows, or touch other rows.
+The CSV is the pre-submit worklist, not the live tracker — so keep its `status` column **coarse**, just enough for `/scrape` and `/rank` to exclude this job from future results:
+
+- Still open (interview scheduled, offer pending, awaiting reply) → leave it as `applied` (or set it to `applied` if it was earlier).
+- Reached a final result (hired / rejected / no response / offer declined / withdrawn) → set `status` to `closed` and put the specific outcome in the `notes` column.
+
+Append a short dated note to `notes`. Never restructure the CSV, reorder rows, or touch other rows.
+
+**Do not mirror the tracker's funnel stages here** (no `screening` / `interview` / `offer` progression in the CSV) — that lives in the tracker app. The archived `outcome.md` (Step 3) already holds the detailed stages and feedback for `/setup`.
 
 ---
 
@@ -121,8 +132,9 @@ If the update recorded an upcoming or newly scheduled interview stage, also sugg
 
 ## Important Rules
 
-1. **Write data, don't interpret it.** The archive and tracker are the outputs; calibration belongs to `/setup`. This command never edits profile or framework files.
-2. **The archived version is the submitted version.** Existing files in the application folder are never overwritten by fresher drafts.
-3. **Never fabricate.** A dead posting URL gets a user-pasted copy or an explicit "unavailable" stub, not a reconstruction. Feedback is recorded as the user reports it.
-4. **Stay schema-compatible.** `outcome.md` follows the format in `documents/README.md` exactly (`in_progress` is the one addition, for open applications); the tracker keeps its columns.
-5. **Idempotent updates.** Re-running on the same application appends new stages and notes; it never duplicates folders, rows, or history.
+1. **Live status belongs to the tracker, not here.** The job-tracker app owns where an application sits in the funnel. `/outcome` exists for the archive and the `/setup` calibration feed — never treat the CSV as a live status mirror or re-implement funnel tracking in it.
+2. **Write data, don't interpret it.** The archive and CSV are the outputs; calibration belongs to `/setup`. This command never edits profile or framework files.
+3. **The archived version is the submitted version.** Existing files in the application folder are never overwritten by fresher drafts.
+4. **Never fabricate.** A dead posting URL gets a user-pasted copy or an explicit "unavailable" stub, not a reconstruction. Feedback is recorded as the user reports it.
+5. **Stay schema-compatible.** `outcome.md` follows the format in `documents/README.md` exactly (`in_progress` is the one addition, for open applications); the CSV keeps its columns.
+6. **Idempotent updates.** Re-running on the same application appends new stages and notes; it never duplicates folders, rows, or history.
