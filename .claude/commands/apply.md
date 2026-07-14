@@ -10,6 +10,13 @@ Follow these steps **exactly in order**. Do not skip steps.
 - Run the full verification checklist exactly once, at the end (Step 6). The reviewer focuses on content critique, not verification.
 - Step 5 (compile and inspect PDFs) is mandatory and non-skippable — LaTeX page-break decisions are unpredictable, and `.tex` files that look fine often produce broken PDFs (orphaned entry titles, cover letters spilling to page 2, bullet fonts mismatching).
 
+**Tracker integration (job-tracker):**
+This workflow drafts an application; the **job-tracker** app owns fit-scoring and post-submit tracking. It runs locally at `http://127.0.0.1:4321` (override with the `TRACKER_URL` env var if set). Two touch points below talk to it: Step 1 asks it to score fit, and Step 6 hands the finished draft to its "Sẵn sàng gửi" (ready-to-send) queue.
+
+- **This command never sends anything to an employer.** It only drafts and enqueues; the human reviews and clicks send inside the tracker.
+- **Graceful degradation is mandatory.** If the tracker is unreachable (connection refused / non-200) at either touch point, print a one-line warning and fall back to the local behavior described inline — never abort the workflow because the tracker is down. Same graceful-skip pattern as the salary lookup and `pdftotext`.
+- Probe reachability once with a short timeout, e.g. `curl -s -m 2 http://127.0.0.1:4321/api/state`. Empty/error output = treat as down for the rest of the run.
+
 ---
 
 ## Step 0: Parse Input
@@ -23,7 +30,28 @@ Follow these steps **exactly in order**. Do not skip steps.
 
 ## Step 1: DRAFTER - Evaluate Fit
 
-Read the evaluation framework:
+Fit-scoring is **owned by the tracker** (`/api/score`) so a job is scored the same way here and in the tracker — do not maintain a second scoring path when the tracker is reachable.
+
+### 1a. Score via the tracker (primary path)
+
+The tracker scores an imported CV against the JD text using the candidate's own LLM key. It expects a `cv_name` that the user has already imported into the tracker (e.g. `AI`, `BSA`, `BI`, `DS`, `CV`). Pick the variant that best matches this role; if unsure, use the general `CV` (or ask the user which imported variant to score against).
+
+```bash
+curl -s -m 30 -X POST http://127.0.0.1:4321/api/score \
+  -H 'content-type: application/json' \
+  -d @- <<'JSON'
+{ "cv_name": "<CV_VARIANT>", "jd_text": "<FULL_JD_TEXT>" }
+JSON
+```
+
+Parse the JSON response: `{ score, verdict (apply|borderline|skip), matched[], gaps[], leverage[], cv_fixes[], reasoning }`.
+- Keep `score`, `verdict`, `matched`, and `gaps` for the fit presentation below.
+- **Carry `leverage[]` and `cv_fixes[]` into Step 2** — `leverage` is the tracker's list of the strongest CV↔JD hooks to lead with in the cover letter / application email; `cv_fixes` are targeted CV edits to apply while drafting.
+- If the response is an `{ error }` (e.g. "Chưa nhập API key" or the CV isn't imported), tell the user the one-line reason and fall back to 1b.
+
+### 1b. Framework self-evaluation (fallback only — tracker down or errored)
+
+Only when 1a could not produce a score, read the evaluation framework and score locally:
 - `.claude/skills/job-application-assistant/04-job-evaluation.md`
 - `.claude/skills/job-application-assistant/01-candidate-profile.md`
 
@@ -35,13 +63,17 @@ python salary_lookup.py "<Company Name>" --json
 
 If the posting specifies a city, add `--city "<City>"` to narrow results. Parse the JSON output and include the salary benchmark in the evaluation. If the tool is not configured or returns an error, skip the salary benchmark.
 
+### 1c. Present the evaluation (both paths)
+
+The salary lookup is independent of fit scoring — run it (as shown in 1b) and include the benchmark **regardless of which scoring path produced the fit**, if the tool is configured.
+
 Present the evaluation to the user with:
 
-1. **Skills match** - which required/preferred skills match vs. gaps
+1. **Skills match** - required/preferred skills matched vs. gaps. From the tracker path, this is `matched[]` vs `gaps[]`.
 2. **Experience match** - how work history maps to the role
-3. **Behavioral/culture match** - how behavioral profile fits the role/company culture
+3. **Behavioral/culture match** - how behavioral profile fits the role/company culture. The tracker score is CV↔JD content only, so under the tracker path give this as a brief qualitative note (or defer it — the reviewer agent inspects `02-behavioral-profile.md` in Step 3); do not invent a behavioral sub-score.
 4. **Salary benchmark** - salary index for the company (if available)
-5. **Overall fit score** and recommendation (strong fit / moderate fit / weak fit)
+5. **Overall fit score** and recommendation. From the tracker path, report its numeric `score` and map `verdict`: `apply` → strong fit, `borderline` → moderate fit, `skip` → weak fit. State the source ("scored by tracker" vs "scored locally — tracker offline").
 
 After presenting the evaluation, ask the user:
 > "Should I proceed with drafting the CV and cover letter for this role?"
@@ -52,12 +84,14 @@ After presenting the evaluation, ask the user:
 
 ## Step 2: DRAFTER - Draft CV + Cover Letter
 
-You already have `01-candidate-profile.md` and `04-job-evaluation.md` in context from Step 1. **Do not re-read them.**
-
-Read only the reference files you do not yet have:
+Read the reference files you do not yet have in context:
+- `.claude/skills/job-application-assistant/01-candidate-profile.md` — **skip only if you already read it in Step 1b.** The tracker scoring path (1a) does not read it, so in that case read it now.
+- `.claude/skills/job-application-assistant/04-job-evaluation.md` — same rule: skip if read in 1b, otherwise skip entirely (it is a scoring framework, not needed for drafting once you have a score).
 - `.claude/skills/job-application-assistant/03-writing-style.md`
 - `.claude/skills/job-application-assistant/05-cv-templates.md`
 - `.claude/skills/job-application-assistant/06-cover-letter-templates.md`
+
+**If Step 1 used the tracker path**, you have `leverage[]` and `cv_fixes[]` from the score. Lead the cover letter / application email with the `leverage` hooks (they are the strongest CV↔JD matches), and apply the `cv_fixes` as you tailor the CV — without fabricating anything the profile does not support.
 
 Also read the most recent existing CV and cover letter files for concrete structural reference (one of each is enough):
 - Read any existing `cv/main_*.tex` file as a LaTeX template reference
@@ -274,11 +308,48 @@ Summarize 3-5 key decisions made to tailor the application:
 - What the reviewer suggested that was most impactful
 - Any gaps that were acknowledged or reframed
 
+### Enqueue in the tracker outbox (ready-to-send)
+
+Hand the finished draft to the tracker's "Sẵn sàng gửi" queue. This does **not** send anything — it puts the draft in front of the user, who reviews and clicks "Đã nộp" (submitted) in the tracker only after they actually submit. That click is what creates the tracked application; this workflow never writes an `applications` row directly.
+
+**Pick the channel:**
+- The posting gives an **application email address** → `channel: "email"`. You must have produced the application email (subject + body per the VN "Application format" rules); the tracker requires `recruiter` + `subject` + `body` for email.
+- Otherwise (portal / quick-apply / no email) → `channel: "portal"`, `recruiter: null`, and pass the posting URL as `jd_url` so the user can open the apply page from the tracker.
+
+**POST the draft** (use the **absolute** path to the compiled CV PDF so the tracker can attach it on send):
+
+```bash
+curl -s -m 10 -X POST http://127.0.0.1:4321/api/outbox \
+  -H 'content-type: application/json' \
+  -d @- <<'JSON'
+{
+  "company": "<company>",
+  "role": "<role>",
+  "channel": "email" | "portal",
+  "recruiter": "<application email, or null for portal>",
+  "cv_file": "<ABSOLUTE path to cv/main_<company>.pdf>",
+  "cv_version": "<CV_VARIANT scored in Step 1>",
+  "match_score": <integer score from Step 1, 0 if scored locally>,
+  "jd_url": "<posting URL, or null if pasted text>",
+  "jd_text": "<full JD text>",
+  "subject": "<application email subject — only for channel=email>",
+  "body": "<application email body — only for channel=email>",
+  "salary": "<benchmark/expected, or null>",
+  "source": "<itviec|vietnamworks|topdev|linkedin|... or null>",
+  "notes": "cover letter: <ABSOLUTE path to cover_letters/cover_<company>_<role>.pdf>"
+}
+JSON
+```
+
+- Success returns `{ "id": N }` (201), or `{ "id": N, "deduped": true }` if the same `jd_url` is already queued (re-running `/apply` will not double-enqueue). Tell the user the draft is now in the tracker's **"Sẵn sàng gửi"** queue.
+- A `{ "error": ... }` (400) means a required field was missing for the chosen channel — fix and retry once.
+- **Tracker down (graceful fallback):** skip the POST, warn in one line, and instead tell the user to add the application manually in the tracker (or via `/outcome`) after they submit. Do not fail the run.
+
 ### Files Created
 List the files written:
-- `cv/main_<company>.tex`
-- `cover_letters/cover_<company>_<role>.tex`
+- `cv/main_<company>.tex` (+ compiled `.pdf`)
+- `cover_letters/cover_<company>_<role>.tex` (+ compiled `.pdf`)
 
-Tell the user: "Both files are ready for your review. Open them to check the final output before compiling."
+Tell the user: "Draft is ready and queued in the tracker's 'Sẵn sàng gửi' list. Review it there, submit the application yourself, then click 'Đã nộp' to start tracking."
 
-Also mention: once they have actually submitted the application, `/outcome <company>` logs it in the tracker and starts the per-application record that `/setup` later uses to calibrate the fit framework.
+**Note on status tracking:** the tracker now owns submit + status (via the outbox → "Đã nộp" flow above and its Gmail auto-updates). Do **not** use `/outcome` to record application status anymore — `/outcome` remains only for archiving documents and calibrating the fit framework that `/setup` uses.
