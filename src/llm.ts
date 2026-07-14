@@ -40,27 +40,79 @@ const isFatalStatus = (s: number) => s === 400 || s === 401 || s === 402 || s ==
 export async function fetchJson(url: string, init: RequestInit, label: string): Promise<any> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
-  let res: Response;
   try {
-    res = await fetch(url, { ...init, signal: ctrl.signal });
-  } catch (e) {
-    const timedOut = e instanceof Error && e.name === 'AbortError';
-    throw new LlmError(
-      timedOut
-        ? `${label}: quá ${TIMEOUT_MS}ms không phản hồi`
-        : `${label}: lỗi mạng — ${e instanceof Error ? e.message : String(e)}`,
-      undefined,
-      true, // timeout và lỗi mạng đều đáng thử lại
-    );
+    let res: Response;
+    try {
+      res = await fetch(url, { ...init, signal: ctrl.signal });
+    } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError')
+        throw new LlmError(`${label}: quá ${TIMEOUT_MS}ms không phản hồi`, undefined, true);
+      // Bun fetch trên Windows KHÔNG kết nối được vài host (vd *.googleapis.com —
+      // Gemini) dù OS resolver + curl tới được. Thử lại qua curl trước khi bỏ cuộc.
+      return await curlJson(url, init, label, e);
+    }
+    if (!res.ok) {
+      const body = await res.text();
+      throw new LlmError(`${label} ${res.status}: ${body}`, res.status, !isFatalStatus(res.status));
+    }
+    return await res.json();
   } finally {
     clearTimeout(timer);
   }
+}
 
-  if (!res.ok) {
-    const body = await res.text();
-    throw new LlmError(`${label} ${res.status}: ${body}`, res.status, !isFatalStatus(res.status));
+/**
+ * Transport dự phòng: chạy `curl` khi `fetch` của Bun không kết nối được host.
+ * curl có sẵn trên Windows 10+/macOS/Linux và dùng OS resolver nên vượt được lỗi
+ * DNS nội bộ của Bun. Chỉ chạy khi native fetch đã ném lỗi kết nối.
+ */
+async function curlJson(
+  url: string,
+  init: RequestInit,
+  label: string,
+  nativeErr: unknown,
+): Promise<any> {
+  const method = (init.method ?? 'GET').toUpperCase();
+  const headers = (init.headers ?? {}) as Record<string, string>;
+  const args = ['-sS', '--max-time', String(Math.ceil(TIMEOUT_MS / 1000)), '-X', method];
+  for (const [k, v] of Object.entries(headers)) args.push('-H', `${k}: ${v}`);
+  if (init.body != null) args.push('--data-binary', '@-'); // body qua stdin, né giới hạn/escaping argv
+  args.push('-w', '\n%{http_code}', url);
+
+  let proc: ReturnType<typeof Bun.spawn>;
+  try {
+    proc = Bun.spawn(['curl', ...args], {
+      stdin: init.body != null ? 'pipe' : 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+  } catch {
+    // không có curl → trả về lỗi mạng gốc của fetch
+    throw new LlmError(
+      `${label}: lỗi mạng — ${nativeErr instanceof Error ? nativeErr.message : String(nativeErr)} (curl fallback không khả dụng)`,
+      undefined,
+      true,
+    );
   }
-  return res.json();
+
+  if (init.body != null) {
+    const sink = proc.stdin as import('bun').FileSink;
+    sink.write(init.body as string);
+    await sink.end();
+  }
+  const out = await new Response(proc.stdout as ReadableStream).text();
+  const errText = await new Response(proc.stderr as ReadableStream).text();
+  const code = await proc.exited;
+
+  if (code !== 0)
+    throw new LlmError(`${label}: curl lỗi (${code}) ${errText.trim()}`, undefined, true);
+
+  const nl = out.lastIndexOf('\n');
+  const status = Number(out.slice(nl + 1).trim());
+  const body = out.slice(0, Math.max(0, nl));
+  if (!(status >= 200 && status < 300))
+    throw new LlmError(`${label} ${status}: ${body}`, status, !isFatalStatus(status));
+  return JSON.parse(body);
 }
 
 /** Thử lại có trần + backoff, CHỈ với lỗi retryable. Lỗi fatal ném ngay. */
