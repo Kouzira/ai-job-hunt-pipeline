@@ -1,6 +1,15 @@
 /**
- * Bộ lọc OFFLINE chạy TRƯỚC khi gọi LLM chấm điểm. Mục tiêu duy nhất: chặn những
- * JD KHÁC NGÀNH HẲN với CV để khỏi tốn một lần gọi LLM.
+ * Bộ lọc OFFLINE chạy TRƯỚC khi gọi LLM chấm điểm, để khỏi tốn một lần gọi LLM.
+ *
+ * Chặn được: JD KHÁC STACK — nêu rõ >= MIN_JD_TECH công nghệ mà CV không dính
+ * cái nào (shop Java/PHP, iOS thuần Swift…).
+ *
+ * KHÔNG chặn được (và cố tình vậy): JD khác ngành hẳn — kế toán, bán hàng — vì
+ * chúng không chứa token công nghệ nào, nên jd.size = 0 < MIN_JD_TECH và rơi vào
+ * nhánh fail-open. Những JD đó vẫn tốn một lần gọi LLM. Đây là ĐÁNH ĐỔI CÓ CHỦ Ý,
+ * không phải thiếu sót: "0 token công nghệ" KHÔNG đồng nghĩa "không liên quan" —
+ * một JD tiếng Việt viết "kỹ sư trí tuệ nhân tạo, xây dựng mô hình học sâu" cũng
+ * có 0 token, và skip theo tiêu chí đó sẽ giết đúng loại JD ta cần nhất.
  *
  * Nguyên tắc an toàn: THÀ bỏ sót (vẫn gọi LLM) còn hơn skip nhầm một JD hợp lệ.
  * Vì vậy chỉ skip khi CỰC rõ, và "fail open" — không chắc thì để LLM quyết.

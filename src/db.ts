@@ -1,12 +1,18 @@
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { isValidTransition, type Application, type OutboxDraft, type Status } from './types';
+
+// DB_PATH cho phép trỏ sang một database khác (demo, test) mà không đụng vào dữ
+// liệu thật — dữ liệu thật có PII (tên công ty, nội dung thư, mail nhà tuyển
+// dụng) nên không được lên màn hình khi quay demo.
+const DB_PATH = process.env.DB_PATH ?? 'data/tracker.db';
 
 // SQLite chỉ tạo file, không tạo thư mục cha. data/ nằm trong .gitignore nên
 // lần chạy đầu (hoặc sau khi clone) chưa tồn tại — tự tạo để không crash.
-mkdirSync('data', { recursive: true });
+mkdirSync(dirname(DB_PATH), { recursive: true });
 
-export const db = new Database('data/tracker.db', { create: true });
+export const db = new Database(DB_PATH, { create: true });
 
 db.exec('PRAGMA journal_mode = WAL');
 db.exec('PRAGMA foreign_keys = ON');
