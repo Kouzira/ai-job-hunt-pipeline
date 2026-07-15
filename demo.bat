@@ -18,11 +18,36 @@ chcp 65001 >nul
 cd /d "%~dp0"
 title Demo - AI Job-Hunt Pipeline
 
-where bun >nul 2>&1
-if errorlevel 1 (
+:: ---------------------------------------------------------------------------
+::  Tim Bun ma KHONG phu thuoc vao PATH.
+::
+::  "%%~$PATH:I" la cu phap co san cua cmd de tim file tren PATH - khong can
+::  goi where.exe. Neu PATH thieu (vi du tien trinh cha giu ban PATH cu chup
+::  luc no khoi dong), ta do tiep cac vi tri cai dat quen thuoc.
+::
+::  Ban truoc dung "where bun" roi quy MOI that bai thanh "khong co Bun" -
+::  sai, vi where.exe that bai cung tra errorlevel >= 1.
+:: ---------------------------------------------------------------------------
+set "BUN="
+for %%I in (bun.exe) do if not defined BUN set "BUN=%%~$PATH:I"
+for %%I in (bun.cmd) do if not defined BUN set "BUN=%%~$PATH:I"
+if not defined BUN if exist "%APPDATA%\npm\node_modules\bun\bin\bun.exe" set "BUN=%APPDATA%\npm\node_modules\bun\bin\bun.exe"
+if not defined BUN if exist "%APPDATA%\npm\bun.cmd"          set "BUN=%APPDATA%\npm\bun.cmd"
+if not defined BUN if exist "%APPDATA%\npm\bun.exe"          set "BUN=%APPDATA%\npm\bun.exe"
+if not defined BUN if exist "%USERPROFILE%\.bun\bin\bun.exe" set "BUN=%USERPROFILE%\.bun\bin\bun.exe"
+if not defined BUN if exist "%LOCALAPPDATA%\bun\bun.exe"     set "BUN=%LOCALAPPDATA%\bun\bun.exe"
+
+if not defined BUN (
   echo.
-  echo   Khong tim thay Bun tren PATH.
-  echo   Cai tai https://bun.sh roi mo lai file nay.
+  echo   Khong tim thay Bun. Da do nhung cho sau:
+  echo.
+  echo     - PATH
+  echo     - %APPDATA%\npm\bun.cmd
+  echo     - %USERPROFILE%\.bun\bin\bun.exe
+  echo     - %LOCALAPPDATA%\bun\bun.exe
+  echo.
+  echo   Neu Bun nam cho khac, chay lenh nay roi bao lai duong dan:
+  echo     where bun
   echo.
   pause
   exit /b 1
@@ -46,6 +71,8 @@ echo.
 echo     [6]  Xoa va nap lai du lieu demo
 echo     [0]  Thoat
 echo.
+echo   Bun: %BUN%
+echo.
 
 choice /c 1234560 /n /m "   Chon: "
 set "PICK=%errorlevel%"
@@ -61,30 +88,30 @@ goto menu
 
 :d1
 cls
-call bun run demo/cost-control.ts
+call "%BUN%" run demo/cost-control.ts
 goto xong
 
 :d2
 cls
-call bun run demo/email-triage.ts
+call "%BUN%" run demo/email-triage.ts
 goto xong
 
 :d3
 cls
-call bun run demo/error-handling.ts
+call "%BUN%" run demo/error-handling.ts
 goto xong
 
 :all
 cls
-call bun run demo/cost-control.ts
+call "%BUN%" run demo/cost-control.ts
 echo.
 pause
 cls
-call bun run demo/email-triage.ts
+call "%BUN%" run demo/email-triage.ts
 echo.
 pause
 cls
-call bun run demo/error-handling.ts
+call "%BUN%" run demo/error-handling.ts
 goto xong
 
 :reset
@@ -110,7 +137,7 @@ start "" "http://127.0.0.1:4321"
 setlocal
 set "DB_PATH=data/demo.db"
 set "POLL_MINUTES=0"
-call bun run src/server.ts
+call "%BUN%" run src/server.ts
 endlocal
 goto xong
 
@@ -118,7 +145,7 @@ goto xong
 :: Goi qua "call :seed" nen setlocal o day tu huy khi return.
 setlocal
 set "DB_PATH=data/demo.db"
-call bun run demo/seed.ts
+call "%BUN%" run demo/seed.ts
 endlocal
 exit /b 0
 
