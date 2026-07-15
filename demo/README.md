@@ -3,6 +3,8 @@
 Ba script chạy độc lập để xem cơ chế bên trong pipeline mà **không cần** API key,
 **không** gọi mạng và **không** chạm vào database thật.
 
+**Windows:** nhấp đúp `demo.bat` ở thư mục gốc — có menu, không cần gõ lệnh.
+
 ```bash
 bun run demo/cost-control.ts     # bộ lọc offline: chặn bớt JD trước khi tốn token
 bun run demo/email-triage.ts     # phân loại mail nhà tuyển dụng bằng luật, 0 token
