@@ -17,8 +17,16 @@ export const DEFAULT_MODEL: Record<Provider, string> = {
 };
 
 // Không có SDK nên tự lo guardrail: cuộc gọi phải có trần thời gian và số lần thử.
-const TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS ?? 30_000);
+// 90s vì đo thật trên gemini-2.5-flash: JD 4.3k ký tự mất ~25s, JD 8.3k ký tự
+// vượt 30s. Thời gian ở đây do model SINH output dài (matched/gaps/leverage/
+// cv_fixes/reasoning bằng tiếng Việt), không phải do mạng — nên phải nới theo
+// độ dài JD thật của thị trường VN, đừng đoán.
+const TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS ?? 90_000);
 const MAX_RETRIES = Number(process.env.LLM_MAX_RETRIES ?? 2); // tổng ≤ 3 lần gọi
+// Timeout thì thử lại tối đa 1 lần: request chậm vì model đang sinh sẽ chậm y
+// hệt lần sau, thử lại chỉ nhân đôi thời gian chờ và có thể bị tính token 2 lần.
+// (429/5xx vẫn dùng trọn MAX_RETRIES vì đó là lỗi nhất thời thật.)
+const TIMEOUT_RETRIES = Number(process.env.LLM_TIMEOUT_RETRIES ?? 1);
 
 /** Lỗi mang mã HTTP + cờ có nên thử lại — để lớp retry quyết định. */
 export class LlmError extends Error {
@@ -26,6 +34,8 @@ export class LlmError extends Error {
     message: string,
     readonly status?: number,
     readonly retryable = false,
+    /** Hết giờ (khác với 429/5xx) — lớp retry cấp ngân sách riêng, ít hơn. */
+    readonly timedOut = false,
   ) {
     super(message);
     this.name = 'LlmError';
@@ -46,7 +56,7 @@ export async function fetchJson(url: string, init: RequestInit, label: string): 
       res = await fetch(url, { ...init, signal: ctrl.signal });
     } catch (e) {
       if (e instanceof Error && e.name === 'AbortError')
-        throw new LlmError(`${label}: quá ${TIMEOUT_MS}ms không phản hồi`, undefined, true);
+        throw new LlmError(`${label}: quá ${TIMEOUT_MS}ms không phản hồi`, undefined, true, true);
       // Bun fetch trên Windows KHÔNG kết nối được vài host (vd *.googleapis.com —
       // Gemini) dù OS resolver + curl tới được. Thử lại qua curl trước khi bỏ cuộc.
       return await curlJson(url, init, label, e);
@@ -104,8 +114,9 @@ async function curlJson(
   const errText = await new Response(proc.stderr as ReadableStream).text();
   const code = await proc.exited;
 
+  // 28 = curl OPERATION_TIMEDOUT (chạm --max-time), khác với lỗi mạng thường.
   if (code !== 0)
-    throw new LlmError(`${label}: curl lỗi (${code}) ${errText.trim()}`, undefined, true);
+    throw new LlmError(`${label}: curl lỗi (${code}) ${errText.trim()}`, undefined, true, code === 28);
 
   const nl = out.lastIndexOf('\n');
   const status = Number(out.slice(nl + 1).trim());
@@ -125,6 +136,8 @@ export async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
       lastErr = e;
       const retryable = e instanceof LlmError && e.retryable;
       if (!retryable || attempt === MAX_RETRIES) break;
+      // Timeout có ngân sách riêng, ít hơn: chờ 3×90s rồi vẫn hỏng là vô ích.
+      if (e instanceof LlmError && e.timedOut && attempt >= TIMEOUT_RETRIES) break;
       await new Promise((r) => setTimeout(r, 600 * 3 ** attempt)); // 0.6s, 1.8s
     }
   }
