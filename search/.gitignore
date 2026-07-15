@@ -74,12 +74,10 @@ upskill/*.md
 .agents/usage/
 
 # --- Personal data filled by /setup — LOCAL ONLY, never commit/push (PII) ---
-/CLAUDE.md
-/cv/
+# Sau khi repo này được gộp vào job-tracker (2026-07-15), CLAUDE.md, cv/ và các
+# file profile đã chuyển lên root, nên rule PII của chúng nằm ở /.gitignore
+# (root) chứ không phải ở đây. Các rule phía trên trong file này vẫn có hiệu lực
+# cho nội dung bên trong search/ và cố ý trùng lặp với root — hai lớp chặn.
 /cover_letters/cover_*.tex
 /cover_letters/Cover_*.tex
-/.claude/skills/job-application-assistant/01-candidate-profile.md
-/.claude/skills/job-application-assistant/02-behavioral-profile.md
-/.claude/skills/job-application-assistant/04-job-evaluation.md
-/.claude/skills/job-application-assistant/05-cv-templates.md
-/.claude/skills/job-application-assistant/07-interview-prep.md
+!/cover_letters/cover_example.tex

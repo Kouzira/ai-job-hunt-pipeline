@@ -59,7 +59,7 @@ Only when 1a could not produce a score, read the evaluation framework and score 
 Using the framework from `04-job-evaluation.md`, evaluate the job posting against the candidate's profile. If the salary lookup tool is configured, run:
 
 ```bash
-python salary_lookup.py "<Company Name>" --json
+python search/salary_lookup.py "<Company Name>" --json
 ```
 
 If the posting specifies a city, add `--city "<City>"` to narrow results. Parse the JSON output and include the salary benchmark in the evaluation. If the tool is not configured or returns an error, skip the salary benchmark.
@@ -96,7 +96,7 @@ Read the reference files you do not yet have in context:
 
 Also read the most recent existing CV and cover letter files for concrete structural reference (one of each is enough):
 - Read any existing `cv/main_*.tex` file as a LaTeX template reference
-- Read any existing `cover_letters/cover_*.tex` or `cover_letters/Cover_*.tex` file as a template reference
+- Read any existing `search/cover_letters/cover_*.tex` or `search/cover_letters/Cover_*.tex` file as a template reference
 
 ### CV (`cv/main_<company>.tex`)
 - Always in **English**
@@ -105,7 +105,7 @@ Also read the most recent existing CV and cover letter files for concrete struct
 - Reframe skills and achievements to match job requirements
 - Keep to 2 pages
 
-### Cover Letter (`cover_letters/cover_<company>_<role>.tex`)
+### Cover Letter (`search/cover_letters/cover_<company>_<role>.tex`)
 - **Match the language of the job posting** (Danish posting -> Danish cover letter, English posting -> English cover letter)
 - Follow the structure from `06-cover-letter-templates.md`
 - Use the `cover.cls` template
@@ -152,7 +152,7 @@ Both drafts are provided inline below. Do NOT use the Read tool on the draft fil
 <INSERT_CV_DRAFT_HERE>
 </CV_DRAFT>
 
-<COVER_LETTER_DRAFT file="cover_letters/cover_<COMPANY>_<ROLE>.tex">
+<COVER_LETTER_DRAFT file="search/cover_letters/cover_<COMPANY>_<ROLE>.tex">
 <INSERT_COVER_LETTER_DRAFT_HERE>
 </COVER_LETTER_DRAFT>
 
@@ -169,7 +169,7 @@ Return your feedback in **two parts**:
 A JSON array of concrete edits the drafter can apply directly without re-reading the files. Each edit is an object:
 ```json
 {
-  "file": "cv/main_<COMPANY>.tex" | "cover_letters/cover_<COMPANY>_<ROLE>.tex",
+  "file": "cv/main_<COMPANY>.tex" | "search/cover_letters/cover_<COMPANY>_<ROLE>.tex",
   "old_string": "<exact text currently in the draft>",
   "new_string": "<replacement text>",
   "reason": "<one-line rationale: keyword match / company angle / reframing / style>"
@@ -236,7 +236,7 @@ Read both PDFs via the Read tool and verify:
 - [ ] Section headings are not isolated at the top of page 2 with only 1-2 lines below
 - [ ] No awkward whitespace gaps
 
-**Cover letter (`cover_letters/cover_<company>_<role>.pdf`):**
+**Cover letter (`search/cover_letters/cover_<company>_<role>.pdf`):**
 - [ ] Exactly 1 page
 - [ ] Signature block visible, not cut off or pushed to a second page
 - [ ] Bullet list font matches surrounding body text (both should be Raleway-Medium)
@@ -337,7 +337,7 @@ curl -s -m 10 -X POST http://127.0.0.1:4321/api/outbox \
   "body": "<application email body — only for channel=email>",
   "salary": "<benchmark/expected, or null>",
   "source": "<itviec|vietnamworks|topdev|linkedin|... or null>",
-  "notes": "cover letter: <ABSOLUTE path to cover_letters/cover_<company>_<role>.pdf>"
+  "notes": "cover letter: <ABSOLUTE path to search/cover_letters/cover_<company>_<role>.pdf>"
 }
 JSON
 ```
@@ -349,7 +349,7 @@ JSON
 ### Files Created
 List the files written:
 - `cv/main_<company>.tex` (+ compiled `.pdf`)
-- `cover_letters/cover_<company>_<role>.tex` (+ compiled `.pdf`)
+- `search/cover_letters/cover_<company>_<role>.tex` (+ compiled `.pdf`)
 
 Tell the user: "Draft is ready and queued in the tracker's 'Sẵn sàng gửi' list. Review it there, submit the application yourself, then click 'Đã nộp' to start tracking."
 

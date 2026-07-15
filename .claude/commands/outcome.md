@@ -4,8 +4,8 @@
 
 What `/outcome` still owns is what the tracker does **not** capture: the **per-application archive and the calibration feed for `/setup`**. It records:
 
-- `documents/applications/<company>_<role>/` - the per-application archive (posting, submitted drafts, `outcome.md` with interview stages reached and feedback) that `/setup` Path A mines to calibrate `04-job-evaluation.md` and surface STAR candidates. **This is the reason to run this command.**
-- `job_search_tracker.csv` - the **pre-submit worklist**. Its `status` column is only a coarse open/closed marker so `/scrape` and `/rank` stop re-surfacing a job you have already dealt with. It is a dedup/exclusion list, **not** a live status mirror of the tracker.
+- `search/documents/applications/<company>_<role>/` - the per-application archive (posting, submitted drafts, `outcome.md` with interview stages reached and feedback) that `/setup` Path A mines to calibrate `04-job-evaluation.md` and surface STAR candidates. **This is the reason to run this command.**
+- `search/job_search_tracker.csv` - the **pre-submit worklist**. Its `status` column is only a coarse open/closed marker so `/scrape` and `/rank` stop re-surfacing a job you have already dealt with. It is a dedup/exclusion list, **not** a live status mirror of the tracker.
 
 `/outcome` writes the archive; `/setup` interprets it. This command never edits the evaluation framework or profile files itself.
 
@@ -26,13 +26,13 @@ Follow these steps **in order**.
 
 ## Step 1: Load State and Identify the Application
 
-1. Read `job_search_tracker.csv`. If it does not exist, create it with the standard header:
+1. Read `search/job_search_tracker.csv`. If it does not exist, create it with the standard header:
    ```
    date,company,sector,role,role_type,channel,status,contact_person,fit_rating,notes,cv_file,cover_letter_file,source
    ```
 2. **With an argument:** match rows case-insensitively on company (and role, if given). One match → proceed. Several → list them and ask. None → the application was made outside the workflow; collect company, role, date applied, channel, and posting URL from the user and add a tracker row.
 3. **Without an argument:** list all rows still open (CSV `status` not `closed`) as a numbered table (company, role, date applied) and ask which to archive. If every row is `closed`, say so and stop. (For live funnel status, point the user to the tracker app — the CSV intentionally does not carry it.)
-4. Derive the archive folder name: `documents/applications/<company>_<role>/` - lowercase, underscores for spaces (the convention documented in `documents/README.md`). Check whether the folder and an `outcome.md` already exist - if so, you are updating, not creating.
+4. Derive the archive folder name: `search/documents/applications/<company>_<role>/` - lowercase, underscores for spaces (the convention documented in `search/documents/README.md`). Check whether the folder and an `outcome.md` already exist - if so, you are updating, not creating.
 
 ---
 
@@ -44,7 +44,7 @@ Ask the user what happened, then classify:
 - Interview invitation / stage scheduled or completed (phone screen, technical, case, final round)
 - Offer received (not yet accepted or declined)
 
-**Resolutions** (application closed) - these map to the status enum in `documents/README.md` that `/setup` parses:
+**Resolutions** (application closed) - these map to the status enum in `search/documents/README.md` that `/setup` parses:
 - `hired` - accepted an offer
 - `offer_declined` - received an offer, turned it down
 - `rejected` - explicit rejection at any stage
@@ -60,11 +60,11 @@ Also collect, without interrogating - one or two open questions are enough:
 
 ## Step 3: Archive the Application Materials
 
-Create or update `documents/applications/<company>_<role>/`. All content here is personal data - the folder is already gitignored (`documents/applications/**`), so nothing needs redacting.
+Create or update `search/documents/applications/<company>_<role>/`. All content here is personal data - the folder is already gitignored (`search/documents/applications/**`), so nothing needs redacting.
 
-1. **`cv_draft.tex` and `cover_letter.tex`** - copy (never move) the submitted files. Locate them via the tracker row's `cv_file`/`cover_letter_file` columns; if those are empty, look for `cv/main_<company>.tex` and `cover_letters/cover_<company>_*.tex`. If a file already exists in the archive, leave it - the archived version is what was actually submitted. If no draft files exist (application made outside `/apply`), skip with a note.
+1. **`cv_draft.tex` and `cover_letter.tex`** - copy (never move) the submitted files. Locate them via the tracker row's `cv_file`/`cover_letter_file` columns; if those are empty, look for `cv/main_<company>.tex` and `search/cover_letters/cover_<company>_*.tex`. If a file already exists in the archive, leave it - the archived version is what was actually submitted. If no draft files exist (application made outside `/apply`), skip with a note.
 2. **`job_posting.md`** - if it already exists, leave it. Otherwise try WebFetch on the tracker row's `source` URL and save the posting text. If the URL is dead (postings expire fast - this is exactly why the archive matters), ask the user to paste the posting, or write a stub noting the posting is unavailable. **Never reconstruct a posting from memory.**
-3. **`outcome.md`** - write or update it in exactly the format documented in `documents/README.md`, so `/setup` Path A parses it without special cases:
+3. **`outcome.md`** - write or update it in exactly the format documented in `search/documents/README.md`, so `/setup` Path A parses it without special cases:
 
 ```markdown
 # Outcome: <Company> — <Role>
@@ -104,7 +104,7 @@ Append a short dated note to `notes`. Never restructure the CSV, reorder rows, o
 
 ## Step 5: Calibration Handoff
 
-Count the `outcome.md` files under `documents/applications/` with a **final** status (not `in_progress`).
+Count the `outcome.md` files under `search/documents/applications/` with a **final** status (not `in_progress`).
 
 - If 3 or more are resolved (or 2+ share a pattern - same role type rejected twice, same sector going silent), suggest:
   > "You now have <N> resolved applications on record. Run `/setup` (Path A) to fold them into your evaluation framework - it calibrates fit scoring from what actually got interviews, and mines your interview feedback for STAR examples."
@@ -118,7 +118,7 @@ Summarize what was recorded:
 
 > **Outcome recorded for <Role> at <Company>.**
 >
-> - `documents/applications/<company>_<role>/outcome.md` - status: <status>, <what changed>
+> - `search/documents/applications/<company>_<role>/outcome.md` - status: <status>, <what changed>
 > - Archived: <which of cv_draft.tex / cover_letter.tex / job_posting.md were copied or fetched, and which were skipped and why>
 > - Tracker: status → <new status>
 >
@@ -136,5 +136,5 @@ If the update recorded an upcoming or newly scheduled interview stage, also sugg
 2. **Write data, don't interpret it.** The archive and CSV are the outputs; calibration belongs to `/setup`. This command never edits profile or framework files.
 3. **The archived version is the submitted version.** Existing files in the application folder are never overwritten by fresher drafts.
 4. **Never fabricate.** A dead posting URL gets a user-pasted copy or an explicit "unavailable" stub, not a reconstruction. Feedback is recorded as the user reports it.
-5. **Stay schema-compatible.** `outcome.md` follows the format in `documents/README.md` exactly (`in_progress` is the one addition, for open applications); the CSV keeps its columns.
+5. **Stay schema-compatible.** `outcome.md` follows the format in `search/documents/README.md` exactly (`in_progress` is the one addition, for open applications); the CSV keeps its columns.
 6. **Idempotent updates.** Re-running on the same application appends new stages and notes; it never duplicates folders, rows, or history.

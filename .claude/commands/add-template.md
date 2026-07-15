@@ -17,7 +17,7 @@ Follow these steps **in order**.
 
 ### List Mode
 
-Use Glob with `templates/**/TEMPLATE.md` to find registered templates. For each, read the manifest and print a table:
+Use Glob with `search/templates/**/TEMPLATE.md` to find registered templates. For each, read the manifest and print a table:
 
 ```
 ## Registered Templates
@@ -51,7 +51,7 @@ Interview the user for the metadata that `/apply` needs to use the template corr
 
 Collect:
 
-1. **Name** - short kebab-case identifier (e.g. `awesome-cv`, `classic-serif`). Must not collide with an existing folder in `templates/`.
+1. **Name** - short kebab-case identifier (e.g. `awesome-cv`, `classic-serif`). Must not collide with an existing folder in `search/templates/`.
 2. **Compile engine** - `lualatex`, `xelatex`, or `pdflatex`. If the source uses `fontspec` or loads font files by path, it requires `xelatex` or `lualatex`; tell the user this rather than letting them pick `pdflatex`.
 3. **Fonts** - which font(s) the template uses and where they come from:
    - **Bundled font files** (`.ttf`/`.otf` shipped with the template): copy them into the template folder in Step 3 and record the relative `Path` used in `\fontspec` calls.
@@ -66,8 +66,8 @@ Collect:
 
 Create the template folder:
 
-- CV: `templates/cv/<name>/`
-- Cover letter: `templates/cover_letters/<name>/`
+- CV: `search/templates/cv/<name>/`
+- Cover letter: `search/templates/cover_letters/<name>/`
 
 Write into it:
 
@@ -108,7 +108,7 @@ Never register a template without a successful test compile. LaTeX templates tha
 1. Copy `template.tex` to a scratch file in the same folder (e.g. `_compile_test.tex`) and fill every `[PLACEHOLDER]` with realistic dummy data (name, contact line, one education entry, one job entry with 3 bullets — enough content to exercise the layout).
 2. Compile with the declared engine:
    ```bash
-   cd templates/<type>/<name> && <engine> -interaction=nonstopmode _compile_test.tex
+   cd search/templates/<type>/<name> && <engine> -interaction=nonstopmode _compile_test.tex
    ```
 3. If the compile fails: show the user the relevant error lines, diagnose (missing font file, wrong engine, missing class), fix what you can (e.g. font `Path` values), and re-compile. If the fix needs input only the user has (a missing font file, a license-restricted class), ask for it and wait.
 4. On success, Read the PDF and confirm the layout renders sensibly (no overlapping text, fonts loaded, page count plausible for dummy content). Record any surprises in the manifest's "Known pitfalls".
@@ -130,12 +130,12 @@ Insert (or replace, if one exists) this block immediately after the file's H1 ti
 >
 > A custom template is active. Where this block conflicts with the stock guidance below, this block wins. Structural advice below (tailoring, page-budget, cutting rules) still applies.
 >
-> - **Template skeleton:** `templates/<type>/<name>/template.tex` — use this as the structural reference instead of the stock template
-> - **Manifest:** `templates/<type>/<name>/TEMPLATE.md` — read this for style rules and known pitfalls before drafting
+> - **Template skeleton:** `search/templates/<type>/<name>/template.tex` — use this as the structural reference instead of the stock template
+> - **Manifest:** `search/templates/<type>/<name>/TEMPLATE.md` — read this for style rules and known pitfalls before drafting
 > - **Compile with:** `<engine>` (not the engine named in the stock guidance below)
 > - **Fonts:** <font summary, including any Path note for bundled fonts>
 > - **Page limit:** exactly <N> page(s)
-> - **Output file:** unchanged (`cv/main_<company>.tex` / `cover_letters/cover_<company>_<role>.tex`); copy any class/font files the template needs into the output directory, or reference them by relative path
+> - **Output file:** unchanged (`cv/main_<company>.tex` / `search/cover_letters/cover_<company>_<role>.tex`); copy any class/font files the template needs into the output directory, or reference them by relative path
 <!-- END ACTIVE-TEMPLATE -->
 ```
 
@@ -153,7 +153,7 @@ Present a summary:
 
 > **Template `<name>` registered and activated.**
 >
-> - Files: `templates/<type>/<name>/` (skeleton, manifest<, class files><, fonts>)
+> - Files: `search/templates/<type>/<name>/` (skeleton, manifest<, class files><, fonts>)
 > - Test compile: passed with `<engine>` (<N> page(s))
 > - `/apply` will now draft <CVs | cover letters> from this template.
 >

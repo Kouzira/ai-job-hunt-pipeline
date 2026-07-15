@@ -4,4 +4,42 @@ data/
 *.db
 *.db-wal
 *.db-shm
-cv/
+
+# Python (tools/, salary_lookup.py)
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Claude Code local state
+.claude/settings.local.json
+.claude/projects/
+
+# --- DỮ LIỆU CÁ NHÂN (PII) — LOCAL ONLY, KHÔNG BAO GIỜ COMMIT ---
+# Các file này do /setup sinh ra và chứa thông tin thật của chủ repo
+# (họ tên, số điện thoại, email, lịch sử làm việc). Chúng phải nằm trên đĩa
+# để pipeline chạy được, nhưng không được vào git.
+# Trước khi commit, kiểm tra bằng: git status --short
+/CLAUDE.md
+/cv/
+/.claude/skills/job-application-assistant/01-candidate-profile.md
+/.claude/skills/job-application-assistant/02-behavioral-profile.md
+/.claude/skills/job-application-assistant/04-job-evaluation.md
+/.claude/skills/job-application-assistant/05-cv-templates.md
+/.claude/skills/job-application-assistant/07-interview-prep.md
+
+# Output cá nhân do /apply sinh ra (đường dẫn từ root sau khi gộp repo)
+/search/cover_letters/cover_*.tex
+/search/cover_letters/Cover_*.tex
+!/search/cover_letters/cover_example.tex
+/search/job_search_tracker.csv
+/search/upskill/*.md
+/search/documents/cv/**
+/search/documents/linkedin/**
+/search/documents/diplomas/**
+/search/documents/references/**
+/search/documents/applications/**
+!/search/documents/**/.gitkeep
+/search/job_scraper/seen_jobs.json
+/search/salary_data.json
