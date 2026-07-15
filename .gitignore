@@ -33,6 +33,11 @@ __pycache__/
 /search/cover_letters/cover_*.tex
 /search/cover_letters/Cover_*.tex
 !/search/cover_letters/cover_example.tex
+# Email ứng tuyển: quy ước VN trong CLAUDE.md nói công ty Việt hay nhận hồ sơ qua
+# email, nên /apply sinh email_*.md thay cho cover letter .tex. Luật cover_*.tex
+# ở trên KHÔNG bắt được chúng — nội dung y hệt một lá thư thật (số điện thoại,
+# toàn bộ lời chào hàng), nên phải chặn riêng.
+/search/cover_letters/email_*
 /search/job_search_tracker.csv
 /search/upskill/*.md
 /search/documents/cv/**

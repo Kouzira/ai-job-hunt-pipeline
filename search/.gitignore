@@ -52,6 +52,9 @@ cv/*.txt
 cover_letters/cover_*.tex
 cover_letters/Cover_*.tex
 !cover_letters/cover_example.tex
+# Email ứng tuyển (/apply sinh ra khi tin tuyển dụng nhận hồ sơ qua email —
+# rất phổ biến ở VN). Luật cover_*.tex không bắt được .md/.txt.
+cover_letters/email_*
 
 # documents/ subfolder contents are personal — only README and folder structure are tracked
 documents/cv/**
